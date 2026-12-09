@@ -32,7 +32,7 @@
 
 ```bash
 # 1. 安装依赖（或用 make claude-install）
-cd cep/runtime-claude
+cd runtime-claude
 node /path/to/pnpm.mjs install
 
 # 2. 跑测试（38 条，node:test，不需要真实 CEP，也不起 CLI）
@@ -150,13 +150,13 @@ export ANTHROPIC_AUTH_TOKEN=...        # 或 ANTHROPIC_API_KEY
 {
   "metric_platform": {
     "type": "stdio",
-    "command": "/Users/zhaoxisheng/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node",
+    "command": "/path/to/node/bin/node",
     "args": [
-      "/Users/zhaoxisheng/Workspace/context-engineering-platform/cep/mcp-server/src/server.js"
+      "/path/to/repo/mcp-server/src/server.js"
     ],
     "env": {
-      "PATH": "/Users/zhaoxisheng/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-      "HOME": "/Users/zhaoxisheng",
+      "PATH": "/path/to/node/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      "HOME": "/home/you",
       "CEP_BASE_URL": "http://127.0.0.1:8010",
       "CEP_PRINCIPAL": "sub:u-cep-runtime-claude@sf",
       "CEP_SCOPES": "context.read,tool.read,metric:read:sc,ontology:read:logistics,rag:read:kb"

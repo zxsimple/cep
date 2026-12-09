@@ -1,0 +1,174 @@
+name: CI
+
+# 触发策略：主分支与所有 PR 都跑；同时允许手动触发（用于排障）。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 同一分支的旧运行自动取消：PR 连续推送时不必等前面的跑完。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 默认最小权限：本工作流只读代码，不需要写任何东西。
+permissions:
+  contents: read
+
+env:
+  # 关掉 Python 的字节码与输出缓冲：CI 里不需要 .pyc，且日志要实时可读。
+  PYTHONDONTWRITEBYTECODE: '1'
+  PYTHONUNBUFFERED: '1'
+  # 固定时区：账本按日期分目录，时区漂移会让测试与快照对不上。
+  TZ: Asia/Shanghai
+
+jobs:
+  verify:
+    name: 全量验收
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      # ---- 运行时准备 ----
+      # 两个运行时都要装：服务端是 Python，客户端与三个 Node 通道是 Node。
+      # 不装任何 DSH 桌面应用——依赖它的两个目标（装配断言、真内核冒烟）在下面显式跳过。
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装 Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # pnpm 走环境变量交给 Makefile。Makefile 里默认指向本机 DSH 自带的那份，
+      # CI 没有那个路径，因此这里显式覆盖成全局安装的包入口。
+      - name: 安装 pnpm
+        run: |
+          npm install --global pnpm@11
+          PNPM_JS="$(npm root --global)/pnpm/bin/pnpm.mjs"
+          echo "PNPM_JS=$PNPM_JS" >> "$GITHUB_ENV"
+
+      - name: 把 Node 目录写进环境变量
+        run: |
+          # Makefile 用 NODE_BIN 拼 node 与 pnpm 的绝对路径，所以这里必须是绝对路径。
+          # 不能直接写 dirname "$(command -v node)"：一旦 command -v 返回的是
+          # 裸命令名（某些 shell 的别名解析、或 node 通过 nvm shim 暴露时），
+          # dirname 会返回 "."，Makefile 拼出来的 ./node 不存在，
+          # 而错误信息是「No such file or directory」，看不出是路径推导错了。
+          NODE_PATH="$(command -v node)"
+          case "$NODE_PATH" in
+            /*) ;;
+            *) echo "::error::node 不在 PATH 的绝对路径上（解析结果：$NODE_PATH）"; exit 1 ;;
+          esac
+          NODE_DIR="$(dirname "$NODE_PATH")"
+          [ -x "$NODE_DIR/node" ] || { echo "::error::$NODE_DIR/node 不可执行"; exit 1; }
+          [ -f "$PNPM_JS" ] || { echo "::error::pnpm 入口不存在：$PNPM_JS"; exit 1; }
+          echo "NODE_BIN=$NODE_DIR" >> "$GITHUB_ENV"
+          echo "PNPM=$PNPM_JS" >> "$GITHUB_ENV"
+          echo "node: $("$NODE_DIR/node" --version)"
+          echo "pnpm: $("$NODE_DIR/node" "$PNPM_JS" --version)"
+
+      # ---- 依赖安装 ----
+
+      - name: 缓存 pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('service/pyproject.toml') }}
+          restore-keys: ${{ runner.os }}-pip-
+
+      - name: 安装服务端依赖
+        working-directory: service
+        run: |
+          # 建在 Makefile 期望的位置（service/.venv），否则 PY 变量指向的解释器不存在。
+          python -m venv .venv
+          ./.venv/bin/python -m pip install --upgrade pip
+          ./.venv/bin/python -m pip install -e ".[dev]"
+
+      - name: 缓存 pnpm
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('client/pnpm-lock.yaml', 'runtime-claude/pnpm-lock.yaml') }}
+          restore-keys: ${{ runner.os }}-pnpm-
+
+      - name: 安装客户端依赖
+        working-directory: .
+        run: make client-install
+
+      - name: 安装 Claude Runtime 依赖
+        working-directory: .
+        run: make claude-install
+
+      # ---- 验收 ----
+      # 每一项单独成 step：失败时能一眼看出是哪一层挂了，
+      # 而不是所有东西挤在一个 shell 里、只看到最后一个退出码。
+
+      - name: 配置校验
+        working-directory: .
+        run: make validate
+
+      - name: 服务端测试
+        working-directory: .
+        run: make test
+
+      - name: 基线评测门禁
+        working-directory: .
+        run: make eval
+
+      - name: 契约漂移检查
+        working-directory: .
+        run: make openapi-check
+
+      - name: CLI 通道
+        working-directory: .
+        run: make cli-test
+
+      - name: MCP 通道
+        working-directory: .
+        run: make mcp-test
+
+      - name: TS 客户端
+        working-directory: .
+        run: make client-verify
+
+      - name: DSH 参考 Runtime
+        working-directory: .
+        run: make runtime-test
+
+      - name: Claude Agent SDK Runtime
+        working-directory: .
+        run: make claude-test
+
+      # ---- 无法在 CI 运行的部分 ----
+      # 写成 step 而不是注释：让「跳过了什么」出现在每一次运行的日志里，
+      # 而不是靠人记得。
+      - name: 说明跳过的目标
+        run: |
+          cat <<'NOTE'
+          以下两个目标需要本机安装 DSH 桌面应用（Electron），CI 无法运行：
+            make runtime-check   装配断言
+            make runtime-smoke   真内核握手
+          这两条的验证在本地完成，最近一次结果见仓库 README 的「验收」一节。
+          NOTE
+
+      # ---- 失败现场 ----
+      # 测试失败时把账本与评测产物传上去，否则只剩一行断言信息，无法复盘。
+      - name: 收集失败现场
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cep-failure-artifacts
+          path: |
+            var/manifests/**/*.jsonl
+            var/eval-runs/**/*.jsonl
+          retention-days: 7
+          if-no-files-found: ignore

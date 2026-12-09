@@ -9,19 +9,16 @@ __pycache__/
 # === 构建与运行产物 ===
 # 账本、评测、性能基线都是「跑出来的事实」，不是源码。
 # 但目录本身要保留占位，否则首次运行会因目录不存在而失败。
-cep/var/manifests/
-cep/var/eval-runs/
-cep/var/bench/
-!cep/var/.gitkeep
+var/manifests/
+var/eval-runs/
+var/bench/
+!var/.gitkeep
 
 # 隔离的 DSH home（含 profile 安装产物、缓存）
-cep/.cep-runtime/
+.cep-runtime/
 
 # 示例骨架的本地缓存
-cep/examples/minimal-agent/.agent-cache/
-
-# Claude Runtime 的隔离 home
-cep/.cep-runtime/claude-runtime/
+examples/minimal-agent/.agent-cache/
 
 # === 编辑器与系统 ===
 .DS_Store

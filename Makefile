@@ -1,14 +1,18 @@
 # CEP 平台工程化入口。
 # 约定：所有 Python 调用必须使用虚拟环境内的解释器，禁止使用系统 python3。
 
-PY := $(CURDIR)/service/.venv/bin/python
+# 解释器一律用 ?=（而非 :=），这样 CI 可以用环境变量覆盖。
+# 本地不设该变量时行为与之前完全一致；设了才生效，不会悄悄改变本地路径。
+PY ?= $(CURDIR)/service/.venv/bin/python
 # Node 运行时不在 PATH 中，必须显式指定解释器路径。
 # 约定：pnpm 以 .mjs 分发，必须用 node 执行，不能当可执行文件直接跑。
-NODE_BIN := /Users/zhaoxisheng/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin
+# 默认值指向本机 DSH 自带的 Node（与宿主一致）；CI 里用 NODE_BIN 环境变量覆盖。
+NODE_BIN ?= /Users/zhaoxisheng/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin
 NODE := $(NODE_BIN)/node
 # 注意：NODE_BIN 已经到 dependencies/node/bin，故需上两级才回到 dependencies，
 # 再进平级的 pnpm/bin。写成单个 ../ 会指向 dependencies/node/pnpm（不存在）。
-PNPM := $(NODE_BIN)/../../pnpm/bin/pnpm.mjs
+# 同样用 ?=：本地指向 DSH 自带的 pnpm，CI 里用环境变量指向全局安装的那份。
+PNPM ?= $(NODE_BIN)/../../pnpm/bin/pnpm.mjs
 CLIENT := $(CURDIR)/client
 VENV := $(CURDIR)/service/.venv
 SERVICE := $(CURDIR)/service

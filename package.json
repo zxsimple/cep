@@ -1,0 +1,38 @@
+{
+  "name": "cep",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CEP — Context Engineering Platform. A platform layer that supplies correct context to AI agents: declarative Spec, compiled Profile, controlled tool supply, and an auditable ledger. 给 Agent 供给正确上下文的平台层。",
+  "keywords": [
+    "agent-context-platform",
+    "ai-context-platform",
+    "context-infra",
+    "context-engineering",
+    "context-engineering-platform",
+    "agent",
+    "llm",
+    "rag",
+    "mcp",
+    "model-context-protocol",
+    "prompt-engineering",
+    "context-management",
+    "ai-agent",
+    "claude-agent-sdk",
+    "deepseek-harness",
+    "上下文工程",
+    "智能体上下文",
+    "上下文基础设施"
+  ],
+  "homepage": "https://github.com/zxsimple/cep",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zxsimple/cep.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zxsimple/cep/issues"
+  },
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  }
+}

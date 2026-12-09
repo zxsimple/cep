@@ -6,11 +6,11 @@
 
 ## 怎么跑
 
-前置条件：CEP 服务在 `CEP_BASE_URL`（默认 `http://127.0.0.1:8010`）可访问。启动方式（在 `cep/service` 下）：
+前置条件：CEP 服务在 `CEP_BASE_URL`（默认 `http://127.0.0.1:8010`）可访问。启动方式（在 `service/` 下）：
 
     .venv/bin/python -m uvicorn "cep.api.app:create_app" --factory --port 8010
 
-然后（在 `cep/examples/minimal-agent` 下）：
+然后（在 `examples/minimal-agent/` 下）：
 
     node agent.mjs
 
