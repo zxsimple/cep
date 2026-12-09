@@ -1,0 +1,23 @@
+{
+  "corroboration": [],
+  "effective": true,
+  "intent_candidates": [
+    {
+      "matched_entities": [
+        "华南区域"
+      ],
+      "matched_keywords": [
+        "华南",
+        "转运",
+        "时效"
+      ],
+      "profile": "timeliness-analysis",
+      "rule": "keyword:华南,转运,时效;entity:华南区域",
+      "score": 0.625
+    }
+  ],
+  "resolved_by": "intent_rules",
+  "resolved_profile": "timeliness-analysis",
+  "schema_valid": true,
+  "spec_version": "1.0.0"
+}

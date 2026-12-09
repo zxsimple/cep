@@ -1,0 +1,40 @@
+# CEP 平台全局配置（配置即代码，随 Git 版本化）。
+#
+# 本文件只承载「平台级」的缺省值与目录约定，具体场景的上下文定义一律放在
+# specs 目录下的 Context Spec 里。全局配置的作用是：给出各类资产的检索根目录，
+# 以及在 Spec 未显式声明预算时提供可用的默认预算与降级顺序。
+apiVersion: cep/v3
+kind: CepConfig
+
+# Manifest 留痕根目录：每次上下文组装都会追加一行 JSONL，只增不改。
+manifest_root: var/manifests
+
+# Context Spec 根目录：按场景名分目录，目录内按语义化版本号存放多个版本。
+specs_root: config/specs
+
+# Provider 注册表根目录：每个数据提供方一个文件，禁止落明文凭证。
+providers_root: config/providers
+
+# 场景解析规则根目录：关键词与实体到 Profile 的确定性映射。
+rules_root: config/rules
+
+# 工具目录根目录：把 Spec 的 sources[].purpose 映射成 Agent 可调用的工具名。
+tools_root: config/tools
+
+# 度量目录根目录：权威指标口径定义，供路由与组装做确定性口径裁决。
+measures_root: config/measures
+
+# 提示词目录根目录：Spec 的 rendering.stable 段引用的具体文案。
+prompts_root: config/prompts
+
+# 缺省值：仅在 Spec 未显式声明时生效，Spec 内声明优先于此处。
+# 结构必须与 Spec 的 spec.context.budget 完全一致，否则同一含义的字段
+# 在两处位置不同，配置合并时会出现「声明了却被忽略」的静默失效。
+defaults:
+  budget:
+    # 上下文输入预算总量（token），必须大于 output_reserve。
+    max_input: 12000
+    # 为模型输出预留的额度（token），不占用输入预算。
+    output_reserve: 3000
+    # 超预算时的降级顺序：先降可选记忆，再降重要案例摘要，关键事实始终不降级。
+    degrade_order: [optional_memory, important_case_summary]

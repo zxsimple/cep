@@ -1,0 +1,13 @@
+# Python 虚拟环境：依赖可重装，不入库
+.venv/
+
+# 字节码缓存
+__pycache__/
+*.pyc
+
+# 测试与静态检查缓存
+.pytest_cache/
+.ruff_cache/
+
+# 覆盖率产物
+.coverage

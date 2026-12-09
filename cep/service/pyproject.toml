@@ -1,0 +1,39 @@
+[build-system]
+# 用 setuptools 作为构建后端，避免引入需要联网下载的构建工具链。
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cep-service"
+version = "0.1.0"
+description = "CEP 企业统一上下文工程平台服务端：配置体系、Spec 校验、上下文组装与 HTTP API。"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.9",
+    "pyyaml>=6.0",
+    # HTTP 层：FastAPI 提供路由与 OpenAPI，uvicorn 提供 ASGI 运行时。
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+# 开发期依赖：测试框架与 HTTP 测试客户端。本地安装用 pip install -e ".[dev]"。
+# httpx 是 fastapi.testclient 的底层传输，测试 API 层时必须显式声明，
+# 否则换台机器装完 dev 依赖仍跑不了 test_api。
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+]
+
+[tool.setuptools.packages.find]
+# 只打包 cep 命名空间下的代码，避免把 tests 等目录误当作包。
+include = ["cep*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# 让测试无需安装包即可 import cep（与服务根目录一致）。
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

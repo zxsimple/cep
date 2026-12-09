@@ -1,0 +1,45 @@
+# === 依赖 ===
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pnpm-store/
+
+# === 构建与运行产物 ===
+# 账本、评测、性能基线都是「跑出来的事实」，不是源码。
+# 但目录本身要保留占位，否则首次运行会因目录不存在而失败。
+cep/var/manifests/
+cep/var/eval-runs/
+cep/var/bench/
+!cep/var/.gitkeep
+
+# 隔离的 DSH home（含 profile 安装产物、缓存）
+cep/.cep-runtime/
+
+# 示例骨架的本地缓存
+cep/examples/minimal-agent/.agent-cache/
+
+# Claude Runtime 的隔离 home
+cep/.cep-runtime/claude-runtime/
+
+# === 编辑器与系统 ===
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
+*.log
+
+# === 测试与类型产物 ===
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+coverage/
+*.tsbuildinfo
+
+# === 文档目录（不随代码仓库分发）===
+# docs/ 下是调研、架构、PRD、评审等过程文档，与代码演进节奏不同，
+# 且含外部 PDF/docx 二进制资产（约 6M）。本仓库只发布代码。
+# 需要文档时从内部知识库获取，或在本目录下单独管理。
+docs/

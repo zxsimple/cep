@@ -1,0 +1,72 @@
+# CEP 参考 Agent Runtime 的 bundle patch。
+#
+# 覆盖在 @deepseek-ai/dsh-base 之上：只改人格与标题行，再插入 SDK 服务行与本包的
+# cep-context 行。行顺序不承载加载语义（激活由服务可用性驱动），分组是给读者看的。
+#
+# 注意：本 patch 会替换所指向那一行的整个 config（不是合并），因此每行都要写全。
+
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      你是一名 CEP（Context Engineering Platform）参考运行时里的时效分析 Agent，服务业务场景的指标、口径与知识问答。
+      你的上下文里只有角色约束，没有任何预置的业务数据、指标定义、业务语义或历史案例。
+      因此：回答中要出现的业务口径、指标定义、业务语义、历史案例与 SOP，一律通过 CEP 提供的工具按需取回后再作答，不要用记忆或常识替代工具结果。
+      引用工具结果时标注来源，不要改写来源内容；工具未返回或调用失败时，明确说明缺少 CEP 支撑，不要编造数值、口径或案例。
+      工具返回的过滤条数与告警属于上下文质量信息，必要时如实转述，不要隐藏。
+      回答保持简洁，先给结论再给依据；没有工具支撑的部分要显式标注为推断。
+
+# 标题生成改用非 LLM 的兜底策略：参考运行时面向 SDK 客户端，不该为了标题多打一次模型。
+- id: session-title-llm
+  disabled: true
+
+- insert:
+    # 命令行与服务生命周期：stdout 专供 JSON-RPC，插件日志一律走 stderr。
+    - id: sdk-app-startup
+      name: '@deepseek-ai/dsh-sdk-app'
+      config:
+        profile: cep-runtime
+
+    # JSON-RPC 传输。maxTokensAsSuccess 关掉：输出上限耗尽必须如实报错，不能当成功。
+    - id: sdk-jsonrpc-server
+      name: '@deepseek-ai/dsh-sdk-jsonrpc-server'
+      inject: [sdkAppStartup, loader]
+      config:
+        maxTokensAsSuccess: false
+
+    # cep-context：挂载期拉一次 Profile，之后稳定段、工具集、回合段全部本地执行。
+    # 全部 config 字段由环境变量覆盖，默认值即本地开发用的 CEP 服务地址与主体。
+    - id: cep-context
+      name: '@cep/cep-runtime'
+      inject: [systemPrompt, tools]
+      config:
+        cepBaseUrl: !!js "process.env.CEP_BASE_URL ?? 'http://127.0.0.1:8010'"
+        principal: !!js "process.env.CEP_PRINCIPAL ?? 'sub:u-cep-runtime@sf'"
+        scopes: !!js "(process.env.CEP_SCOPES ?? 'metric:read:sc,ontology:read:logistics,rag:read:kb').split(',')"
+        # 场景名：Profile 的拉取入口，也是缺省场景（本地意图规则零命中且无记忆时的兜底）。
+        # 默认指向当前唯一已发布场景。原先默认 null，而挂载任务又不含业务关键词，
+        # 两者叠加导致任何全新安装都必然 SCENE_UNRESOLVED：工具集为空、稳定段退化成占位，
+        # 失败形态是「有一个 Agent 但什么都不会」，比装不上更难排查。
+        sceneHint: !!js "process.env.CEP_SCENE_HINT ?? 'timeliness-analysis'"
+        agentId: !!js "process.env.CEP_AGENT_ID ?? 'cep_runtime_agent'"
+        failOpen: !!js "process.env.CEP_FAIL_OPEN === undefined ? true : process.env.CEP_FAIL_OPEN !== 'false'"
+        # cepHome 不在这里写死：缺省按 CEP_HOME → 代码根下的 .cep-runtime 依次推导
+        # （见 profile-client 的 resolveCepHome）。Profile 缓存与本地账本都落在它下面，
+        # 因此换 home 就等于换一套缓存，不会把上一次实验的产物当成当前配置。
+        # 刻意不读 DSH_HOME：宿主里它常指向用户真实的 ~/.dsh，不该往里写实验产物。
+        #
+        # 取数通道：Profile.tools[].channel 决定每个工具走哪条路
+        # （mcp / cli / skill / http）。未声明通道时按 http 处理，行为与改造前一致。
+        # 下面这个 cepToolProxy 只影响「未声明通道」时的那条 http 路：它决定
+        # 走直连 POST /v1/providers/{id}/read，还是回落到 deprecated 的
+        # /v1/tools/invoke（经 CEP 代理）。mcp 与 cli 通道不受它影响，
+        # 因为它们根本不经过 CEP。
+        cepToolProxy: !!js "process.env.CEP_TOOL_PROXY === 'true'"
+        # mcp/cli 通道的单次调用上限（毫秒）。MCP 要算上冷启动与握手，CLI 常带网络
+        # 往返，都比纯 HTTP 请求更容易超时，因此单独一项。缺省 20000。
+        channelTimeoutMs: !!js "process.env.CEP_CHANNEL_TIMEOUT_MS === undefined ? 20000 : Number(process.env.CEP_CHANNEL_TIMEOUT_MS)"
+        # 本地账本的定时回传开关：设为 false 时只在退出时回传（离线调试用）。
+        manifestAutoFlush: !!js "process.env.CEP_MANIFEST_AUTOFLUSH === undefined ? true : process.env.CEP_MANIFEST_AUTOFLUSH !== 'false'"
+
+# 热重载关掉：参考运行时的插件代码改动应显式重启，避免加载态与配置态不一致。
+- id: hmr
+  disabled: true

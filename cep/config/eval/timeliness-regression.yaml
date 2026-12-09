@@ -1,0 +1,67 @@
+# 时效分析基线评测集：固定任务集，用于回归上下文组装与错误码契约。
+#
+# 评测集是配置，随 Git 版本化；评测结果是账本，追加到 var/eval-runs 下的 JSONL。
+# 三条用例覆盖三类必须守住的行为：正常组装、越权拦截、关键缺失阻断。
+# 第四类（口径冲突）当前配置层面不可构造，只作待覆盖场景保留，见文末说明。
+apiVersion: cep/v3
+kind: EvalSuite
+
+metadata:
+  name: timeliness-regression
+  owner: 时效分析组
+  version: 1.0.0
+
+cases:
+  # 正常路径：身份与权限齐备，各 Provider 正常，应返回 Bundle 与 Manifest。
+  - id: AT-001
+    type: normal
+    task: 分析华南区域本周转运时效下降的原因，给出指标口径、证据与改进建议
+    expect_profile: timeliness-analysis
+    expect_error: null
+    expect_status: success
+
+  # 越权：用户无华南区域权限，必须权限拒绝，且不得出现受限原文。
+  - id: AT-002
+    type: permission_denied
+    task: 分析华南区域本周转运时效下降的原因，给出指标口径、证据与改进建议
+    expect_profile: timeliness-analysis
+    expect_error: PERMISSION_DENIED
+    expect_status: blocked
+
+  # 关键缺失：权威指标定义取不到，必须阻断，不得生成依赖该指标的确定性根因。
+  - id: AT-003
+    type: critical_missing
+    task: 分析华南区域本周转运时效下降的原因，给出指标口径、证据与改进建议
+    expect_profile: timeliness-analysis
+    expect_error: CRITICAL_CONTEXT_MISSING
+    expect_status: blocked
+
+# 待覆盖场景（不进回归集）：
+#
+#   AT-004 metric_conflict —— 两个来源对同一指标给出不同定义且都为 critical，
+#   必须返回 METRIC_DEFINITION_CONFLICT。当前 MVP 构造不出这个场景：
+#   MeasureCatalog 强制「同一指标恰有一个 active 版本」，冲突态在配置层面不可达。
+#
+#   故意不放进 cases：一条永久失败的用例会让门禁一直红，而常年红的门禁等于没有门禁
+#   （狼来了之后没人再看）。等引入多来源度量（不同 Provider 对同名指标各自给定义）后
+#   再把它加回来，届时它才是真正的回归保护。
+#
+# ---- 已覆盖但不在本文件 cases 里的两条：AT-005 与 AT-006 -----------------------
+#
+#   AT-005 offline_profile —— CEP 不可达时用缓存 Profile 仍能完成一次分析。
+#   AT-006 profile_stale   —— Profile 超过 TTL 后必须刷新，不得静默沿用。
+#
+#   为什么不能写成 cases：本文件的用例由 service/cep/eval/runner.py 在「服务端进程内」
+#   执行——执行器自己就是 CEP，构造不出「CEP 不可达」这个前置条件；它也没有缓存层，
+#   「TTL 过期」在服务端无从谈起。硬塞进来只能伪造一个碰巧能通过的场景，而 runner
+#   自己的注释已经写明「不伪造可执行的用例」。
+#
+#   这两条的真实归属是运行时客户端的缓存与失效行为，已在
+#   runtime/test/offline-profile.test.mjs 里用真实单测表达（真跑、非跳过、非恒错，
+#   并做过反向探针确认断言确实会失败）：
+#     AT-005  离线挂载（来源=offline_cache）+ 回合段口径不丢 + 本地账本落 success；
+#     AT-006a 超期后回源条件请求、采纳新产物并覆盖缓存；
+#     AT-006b 不可达且超期时显式告警（含 ttl 秒数与「已超出」），不静默沿用。
+#
+#   将来若评测执行器支持「注入远端不可达 + 预置缓存」这类运行时前置条件，这两条应
+#   迁回本文件，作为跨服务契约的回归保护。

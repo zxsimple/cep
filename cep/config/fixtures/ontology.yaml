@@ -1,0 +1,18 @@
+# Provider 数据夹具：本体平台。
+#
+# 本体平台提供业务实体与语义关系，是指标口径之外的权威来源：
+# 实体定义缺失时，时效分析连「虎门属于哪个区域」都无法确认。
+# 条目不带版本号：实体版本由本体平台的访问端点决定，夹具不臆造，
+# 只保留来源 URI 里的本体版本段（@v1.9）。
+apiVersion: cep/v3
+kind: ProviderFixture
+provider_id: ontology
+entries:
+  - entity: humen-transfer-center
+    content: 虎门转运中心隶属华南区域，承接广深干线到发，日均处理票量约 42 万
+    source_uri: onto://logistics/sc/transfer-nodes@v1.9#humen
+    sensitivity: internal
+  - entity: south-china
+    content: 华南区域包含广东、广西、海南三省，下辖 6 个转运中心与 38 条干线
+    source_uri: onto://logistics/sc/region@v1.9#south-china
+    sensitivity: internal

@@ -1,0 +1,24 @@
+# 提示词目录：Spec 的 rendering.stable 段引用的具体文案。
+#
+# 背景：Spec 只声明 stable 段有哪些「段名」（如 role_and_constraints），
+# 具体文案属于内容资产，放在本目录按段名索引，便于独立评审、复用与版本化。
+#
+# 约束：
+#   1. section 名必须与 Spec.rendering.stable 中声明的段名一一对应；
+#   2. source 是该段落的可追溯出处，组装时随段落一起写入 Manifest，
+#      保证「这段提示词从哪来」可审计。
+apiVersion: cep/v3
+kind: PromptCatalog
+
+sections:
+  # 角色与硬约束：长期稳定的前缀，可复用模型侧前缀缓存。
+  role_and_constraints:
+    content: |
+      你是时效分析助手。回答必须带来源 URI；证据与假设必须分开；不得编造未在上下文中出现的事实。
+    source: prompt://cep/stable/role_and_constraints
+
+  # 任务上下文：描述本次请求的性质，不承载业务数据原文（V3.2 能力供给模式）。
+  task_context:
+    content: |
+      本次任务为业务人员提出的时效分析请求，请基于可获得的权威口径与业务知识作答。
+    source: prompt://cep/stable/task_context

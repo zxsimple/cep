@@ -1,0 +1,3 @@
+# 骨架运行时产物：Profile 缓存、拼好的 systemPrompt、本地账本。
+# 这些是「跑过一次」的痕迹，不是源码，不入库。
+.agent-cache/

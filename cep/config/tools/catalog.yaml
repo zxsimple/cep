@@ -1,0 +1,52 @@
+# 工具目录：把 Spec 的 sources[].purpose 映射成 Agent 可调用的具体工具名。
+#
+# 背景：阶段 4 能力供给（V3.2）只声明「需要什么用途的能力」，不声明工具实现；
+# 本文件是用途到工具的唯一映射表，阶段 5 组装时按 purpose 查出工具名再下发。
+#
+# 约束：
+#   1. purpose 必须取自 Spec.sources[].purpose 的四个取值
+#      （metric_definitions / business_semantics / historical_cases_and_sop /
+#      relevant_memory），这是映射键，写错会导致该来源在组装阶段查不到工具。
+#   2. 刻意不为 openviking 的 relevant_memory 提供工具：记忆只读召回由 Provider
+#      在组装阶段内部完成，不把记忆检索能力暴露给 Agent 自行调用。
+#   3. 全部工具均为只读（authz.readonly: true），本目录不存在写操作工具。
+apiVersion: cep/v3
+kind: ToolCatalog
+
+tools:
+  # 指标口径：提供权威指标定义与数值，对应 critical 来源 metric_platform。
+  - name: query_metric
+    kind: mcp
+    purpose: metric_definitions
+    description: 查询指标管理平台权威指标定义与数值
+    authz:
+      # 鉴权范围：指标平台只读域。
+      scope: metric:read:sc
+      readonly: true
+    constraints:
+      # 每个结论必须能回溯到指标平台的来源 URI，禁止无出处的口径。
+      require_source_uri: true
+
+  # 业务语义：提供业务实体与关系，对应 critical 来源 ontology。
+  - name: query_ontology
+    kind: mcp
+    purpose: business_semantics
+    description: 查询业务实体与关系
+    authz:
+      scope: ontology:read:logistics
+      readonly: true
+    constraints: {}
+
+  # 历史案例与 SOP：提供 KM/RAG 的既有案例与作业规范，对应 important 来源 rag。
+  - name: search_kb
+    kind: mcp
+    purpose: historical_cases_and_sop
+    description: 检索 KM/RAG 的 SOP 与历史案例
+    authz:
+      scope: rag:read:kb
+      readonly: true
+    constraints:
+      # 单次检索的片段上限：检索片段会占用输入预算，过多会挤掉关键事实。
+      max_results: 5
+      # 检索片段同样必须带出处，否则不可信内容无法做溯源裁决。
+      require_source_uri: true

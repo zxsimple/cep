@@ -1,0 +1,26 @@
+# 场景解析规则：把用户任务里的关键词与实体确定性地映射到 Profile。
+#
+# 解析只做确定性匹配，不引入语义模型，保证同一任务每次解析结果一致，
+# 从而让 Manifest 可回放。规则按 priority 降序匹配；同分时按规则文件顺序。
+apiVersion: cep/v3
+kind: IntentRules
+
+note: 规则按 priority 降序匹配；同分时按规则文件顺序
+
+rules:
+  # 时效分析：命中任一关键词即可进入候选，实体用于二次确认区域与节点范围。
+  # status: active 表示该 Profile 已发布，规则可直接命中。
+  - profile: timeliness-analysis
+    status: active
+    keywords: [时效, 转运, 延误, 滞留, 华南]
+    entities: [华南区域, 转运中心, 干线]
+    priority: 100
+
+  # 客诉分析：优先级略低于时效分析，任务同时命中两者时先走时效分析。
+  # status: planned 表示 Profile 尚未发布——规则只登记复用方向，不参与命中。
+  # 这样 validate 能区分「漏建 Profile」与「有意排期」，不会静默指向不存在的场景。
+  - profile: complaint-analysis
+    status: planned
+    keywords: [客诉, 投诉, 差评]
+    entities: []
+    priority: 90

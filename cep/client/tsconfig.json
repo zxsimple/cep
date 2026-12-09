@@ -1,0 +1,33 @@
+// cep-client 的严格类型检查配置。
+// Node 24 原生跑 TypeScript（类型剥离，不做类型检查），因此本文件只服务
+// tsc --noEmit：不产出任何 JS，只做类型门禁。
+{
+  "compilerOptions": {
+    // Node 24 跑 ESM；module/moduleResolution 必须同为 nodenext，
+    // 否则 package.json 的 "type": "module" 与相对导入解析规则会对不上。
+    "target": "ES2022",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    // DOM 提供 fetch / RequestInit / Response / AbortSignal.timeout 的类型；
+    // 运行时用的是 Node 内建实现，但类型来自 DOM。
+    "lib": ["ES2023", "DOM"],
+    // 不引入 @types/node：客户端只依赖标准 Web API，引入节点类型会掩盖
+    // 「在浏览器里也能跑」这一约束。
+    "types": [],
+    "strict": true,
+    // 只做检查，不产出文件；Node 直接跑 .ts 源码。
+    "noEmit": true,
+    // Node 原生类型剥离要求相对导入写显式 .ts 后缀，本项允许该写法。
+    "allowImportingTsExtensions": true,
+    // 类型导入必须写 import type，保证类型剥离后 import 语句与运行时一致。
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "useDefineForClassFields": true
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}

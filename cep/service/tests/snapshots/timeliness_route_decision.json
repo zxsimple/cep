@@ -1,0 +1,53 @@
+{
+  "cache_hit": false,
+  "conflicts": [],
+  "dropped": [],
+  "measure_constraints": [
+    {
+      "definition_version": "v2.3",
+      "measure": "转运时效",
+      "valid_from": "2026-11-01"
+    },
+    {
+      "definition_version": "v3.1",
+      "measure": "异常率",
+      "valid_from": "2026-09-01"
+    }
+  ],
+  "providers": [
+    {
+      "criticality": "critical",
+      "provider": "metric_platform",
+      "purpose": "metric_definitions",
+      "required": true,
+      "timeout_ms": 3000
+    },
+    {
+      "criticality": "critical",
+      "provider": "ontology",
+      "purpose": "business_semantics",
+      "required": true,
+      "timeout_ms": 3000
+    },
+    {
+      "criticality": "important",
+      "provider": "rag",
+      "purpose": "historical_cases_and_sop",
+      "required": false,
+      "timeout_ms": 4000
+    },
+    {
+      "criticality": "optional",
+      "provider": "openviking",
+      "purpose": "relevant_memory",
+      "required": false,
+      "timeout_ms": 2000
+    }
+  ],
+  "route_id": "route-snapshot",
+  "tools": [
+    "query_metric",
+    "query_ontology",
+    "search_kb"
+  ]
+}

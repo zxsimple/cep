@@ -1,0 +1,42 @@
+# Provider 注册表：OpenViking 记忆与归档来源。
+#
+# 该来源在 timeliness-analysis 里声明为 optional（缺失可降级），
+# 但仍必须在注册表中存在，否则 Spec 的 provider 引用无法闭环。
+# 本仓库只承载「引用与契约」，不承载 OpenViking 自身的存储与检索实现。
+provider_id: openviking
+type: memory
+endpoint_ref: env:OPENVIKING_ENDPOINT
+
+# 直连端点：Runtime 直连本 Provider 取数时使用的完整 URL，由场景 Profile 下发。
+# 留空表示该 Provider 不支持直连，运行时回落到经 CEP 代理（/v1/tools/invoke）取数。
+# 必须是带协议与主机名的完整 URL：CEP 不会替它补协议或主机名，写成相对路径或
+# 其它协议会在注册声明校验阶段被拒绝。端口取 CEP 服务默认端口 8010。
+direct_endpoint: http://127.0.0.1:8010/v1/providers/openviking/read
+
+# 直连鉴权方式：token 表示直连时需带 CEP 签发的 capability token，none 表示不校验。
+# 本字段可省略，省略时按 token 处理。
+auth_mode: token
+
+# 接入通道：OpenViking 本身就是记忆源，不暴露为 MCP 工具，而是以本地 Skill 的
+# 形式由宿主接入——CEP 只给出 Skill 名称与路径，不代取记忆数据。
+# 取值 mcp、skill、cli、http；缺省 http 表示只能经 /v1/providers/{id}/read 取数。
+# 路径一律相对 cep 目录书写，由运行时按自己的安装位置推导成绝对路径，禁止写死机器上的绝对路径。
+channel: skill
+channel_config:
+  name: cep-timeliness-analysis
+  path: skills/cep-timeliness-analysis/SKILL.md
+
+owner: 记忆平台团队
+version: v1.0
+authority: official
+sensitivity: internal
+acl_mode: provider_side
+health:
+  timeout_ms: 2000
+  retries: 1
+contract:
+  returns: Fragment
+  # 记忆召回必须能回溯到具体命名空间与条目，否则 Manifest 无法做来源追踪。
+  provenance_fields: [source_uri, namespace, captured_at]
+# 只读召回：MVP 阶段不开放正式 M2 写入，写入能力后置到 P2。
+access: read_only

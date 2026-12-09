@@ -1,0 +1,118 @@
+# 华南区域转运时效下降分析：场景上下文规格 v1.0.0。
+#
+# 本文件严格遵循 CEP V3.2 的 ContextSpec 契约，是最小可装载单元。
+# 四条架构约束在此体现：
+#   1. 关键事实 Fail Closed：指标定义与业务语义是 critical，缺失即阻断分析。
+#   2. 能力供给优先于直接取数：rendering.turn 只放任务上下文，
+#      指标定义、业务语义与历史案例与 SOP 放进 rendering.tools，由 Agent 按需调工具取回。
+#   3. 预算拆分为输入预算与输出预留：max_input 与 output_reserve 语义不同，不可混用。
+#   4. 场景级口径落成常量：context.measures 锁定本场景的核心指标与口径版本，
+#      使口径不再依赖每轮任务文本是否提到指标名。
+apiVersion: cep/v3
+kind: ContextSpec
+
+metadata:
+  # 场景名，与 profile.yaml 的 metadata.name 保持一致。
+  name: timeliness-analysis
+  # 语义化版本号：内容变更必须升版本，禁止原地修改已发布版本。
+  version: 1.0.0
+  # 归属方，用于评审与变更追责。
+  owner: 时效分析组
+  # 生命周期状态：published 表示可被 Engine 装载。
+  status: published
+  # 生效起始日期；为空表示创建即生效。
+  effective_from: 2026-11-01
+  # 生效截止日期；为空表示长期有效。
+  effective_to: null
+
+spec:
+  context:
+    budget:
+      # 上下文输入预算总量（token），必须大于 output_reserve。
+      max_input: 12000
+      # 为模型输出预留的额度（token），不占用输入预算。
+      output_reserve: 3000
+      # 超预算时的降级顺序：先降可选记忆，再降重要案例摘要；
+      # 关键事实（指标定义、业务语义）不进入降级序列。
+      degrade_order: [optional_memory, important_case_summary]
+
+    # 上下文来源：至少一项 critical，保证关键事实缺失时能够 Fail Closed。
+    sources:
+      # 指标平台：提供正式口径的指标定义，权威来源，缺失即阻断。
+      - provider: metric_platform
+        purpose: metric_definitions
+        criticality: critical
+        # 指标平台响应通常稳定，给 3000 毫秒足够，超时即按 critical 缺失处理。
+        timeout_ms: 3000
+      # 本体平台：提供业务实体与语义关系，是口径与维度取值的权威来源。
+      - provider: ontology
+        purpose: business_semantics
+        criticality: critical
+        timeout_ms: 3000
+      # 知识库：提供历史案例与既有 SOP，属于重要但可降级的支撑材料。
+      - provider: rag
+        purpose: historical_cases_and_sop
+        criticality: important
+        # 检索链路较长，超时放宽到 4000 毫秒。
+        timeout_ms: 4000
+      # 记忆：提供相关历史沉淀，属于可选上下文，缺失不影响结论。
+      - provider: openviking
+        purpose: relevant_memory
+        criticality: optional
+        timeout_ms: null
+
+    # 安全与治理策略：V3.2 中这些取值为固定架构约束，写错即报错。
+    policy:
+      # 每次取数都必须完成鉴权，禁止免鉴权取数。
+      authorization: required
+      # 敏感度沿数据血缘从来源继承，不允许手工降级。
+      sensitivity: inherit_source
+      # 关键来源缺失时阻断分析，不允许静默降级。
+      criticality_on_missing: fail_closed
+      # 每个片段必须携带出处，用于审计与口径冲突裁决。
+      require_provenance: true
+      # 不可信内容只作数据不作指令，防止检索片段变成提示注入通道。
+      untrusted_content_as_instruction: false
+
+    # 记忆策略：允许召回，也允许沉淀，但落库前必须人工复核。
+    memory:
+      recall_enabled: true
+      capture_enabled: true
+      commit_requires_review: true
+
+    # 场景级口径：本场景唯一关心的核心指标，把口径写成场景级常量。
+    # 声明之后口径与每轮任务文本无关：follow-up 句子（例如「那改善建议呢」）
+    # 不含指标名，只靠文本推导会拿不到版本，模型便会不带版本调指标工具，
+    # 取回同一指标多个版本的片段，口径脱轨。
+    measures:
+      # 指标名必须存在于度量目录，否则 Spec 校验直接失败（V9-1）。
+      - measure: 转运时效
+        # 锁定口径版本，必须存在且为 active（V9-2）；省略则按查询日期取当时生效版本。
+        definition_version: v2.3
+        # 该口径不可得时算关键缺失，不允许降级继续分析。
+        required: true
+
+  # 三段式渲染：稳定段、轮次段、工具段。
+  rendering:
+    # 稳定段：长期不变的角色与约束，可复用前缀缓存。
+    stable: [role_and_constraints]
+    # 轮次段：只允许 task_context；业务知识不在此预取（V3.2 能力供给模式）。
+    turn: [task_context]
+    # 工具段：按 purpose（用途）声明本场景需要的能力，由 Tool Catalog 解析成具体工具名，
+    # 因此每一项都必须能对应 sources[].purpose，而不是直接写工具名。
+    tools: [metric_definitions, business_semantics, historical_cases_and_sop]
+    # 按需工具供给：开启，且工具通道固定只读。
+    on_demand:
+      enabled: true
+      mcp_profile: read_only
+    # 场景级工具默认参数：补齐那些「本场景恒定」或「必须由任务生成」的必填参数。
+    # 不配的后果是静默失效——MCP 工具的 inputSchema 有必填项，运行时只能猜或放弃，
+    # 猜等于编造，放弃等于该能力形同不存在。
+    # {task} 表示用本轮任务文本填充（这是唯一支持的占位符）。
+    tool_arguments:
+      # 本体查询的语义域在本场景恒定：华南物流。由模型每次自己填既不稳定也没必要。
+      query_ontology:
+        domain: logistics/sc
+      # 知识库检索词必须来自本轮任务，不能写成常量（写死会把每次检索都锁在同一话题）。
+      search_kb:
+        query: "{task}"

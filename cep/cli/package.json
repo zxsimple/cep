@@ -1,0 +1,22 @@
+{
+  "name": "@cep/cepctl",
+  "version": "0.1.0",
+  "description": "CEP 平台的命令行通道：把 08 文档的完整链路做成可脚本化的 CLI，让工程师与运维在没有 Agent、没有图形界面时也能走完同一条链路",
+  "type": "module",
+  "bin": {
+    "cepctl": "./src/main.js"
+  },
+  "exports": {
+    ".": "./src/main.js",
+    "./cep-client": "./src/cep-client.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "dependencies": {},
+  "private": true,
+  "license": "UNLICENSED"
+}

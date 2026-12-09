@@ -1,0 +1,2495 @@
+{
+  "components": {
+    "schemas": {
+      "BudgetDeclaredRecord": {
+        "additionalProperties": false,
+        "description": "本次组装声明的上下文预算上限（属于意图，不是用量）。\n\n属性:\n    max_input: Spec 声明的输入预算上限。\n    output_reserve: 为模型输出预留的额度，必须小于 max_input。\n    degrade_order: Spec 声明的降级顺序，供 Runtime 报超窗时按序裁剪。",
+        "properties": {
+          "degrade_order": {
+            "description": "Spec 声明的降级顺序",
+            "items": {
+              "type": "string"
+            },
+            "title": "Degrade Order",
+            "type": "array"
+          },
+          "max_input": {
+            "description": "Spec 声明的输入预算上限",
+            "exclusiveMinimum": 0.0,
+            "title": "Max Input",
+            "type": "integer"
+          },
+          "output_reserve": {
+            "description": "Spec 声明的输出预留额度",
+            "minimum": 0.0,
+            "title": "Output Reserve",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_input",
+          "output_reserve"
+        ],
+        "title": "BudgetDeclaredRecord",
+        "type": "object"
+      },
+      "CapabilityTokenBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/capability-tokens 的请求体。\n\n这是 P2 的凭证签发入口：运行时拿着它签出的 token 直连 Provider 取数，\n不再经 CEP 代理。三条字段各自回答一个问题——代表谁（principal）、\n能做什么（scopes）、在哪个场景里能做（scene）。\n\nttl_seconds 为什么不在模型上限制上限而是截断：\n    上限是协议行为而不是参数校验。传 3600 的调用方并不想「要一个非法值」，\n    它只是不知道上限；直接 422 会强迫每个客户端各写一份截断逻辑，\n    而响应里如实回显真实有效期只需要一处实现。\n\n属性:\n    principal: 凭证代表的主体引用，形如 sub:u-chenxf@sf。\n    scopes: 请求授予的能力域 scope 列表，必须非空，且不得超出调用方自身\n        已授权的范围。\n    scene: 签发场景名；凭证只对该场景声明的来源有效（数据级 ACL 的落点）。\n    ttl_seconds: 有效期（秒）；省略取缺省值，超过 900 按 900 截断。",
+        "properties": {
+          "principal": {
+            "description": "凭证代表的主体引用",
+            "minLength": 1,
+            "title": "Principal",
+            "type": "string"
+          },
+          "scene": {
+            "description": "签发场景名，凭证只对该场景声明的来源有效",
+            "minLength": 1,
+            "title": "Scene",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "请求授予的能力域 scope 列表，不得超出调用方已授权范围",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          },
+          "ttl_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "有效期（秒）；省略取缺省值，超过 900 按 900 截断并如实回显",
+            "title": "Ttl Seconds"
+          }
+        },
+        "required": [
+          "principal",
+          "scopes",
+          "scene"
+        ],
+        "title": "CapabilityTokenBody",
+        "type": "object"
+      },
+      "CapabilityTokenResponse": {
+        "additionalProperties": false,
+        "description": "POST /v1/capability-tokens 的成功响应。\n\n四个字段合起来回答「签了什么、什么时候过期」：expires_at 是截断后的真实\n过期时刻，必须如实回显，否则调用方会按请求里的原始 TTL 计算刷新时机，\n在真实过期之后仍继续使用凭证。\n\n属性:\n    token: 凭证字符串，形如 base64url(payload).base64url(签名)。\n    expires_at: 过期时刻，ISO 8601 字符串（UTC，精确到秒）。\n    scopes: 实际授予的 scope 列表（去空白、去重后的结果）。\n    scene: 签发场景名，原样回显。",
+        "properties": {
+          "expires_at": {
+            "description": "过期时刻，ISO 8601 字符串",
+            "minLength": 1,
+            "title": "Expires At",
+            "type": "string"
+          },
+          "scene": {
+            "description": "签发场景名",
+            "minLength": 1,
+            "title": "Scene",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "实际授予的 scope 列表",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "token": {
+            "description": "凭证字符串",
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "expires_at",
+          "scopes",
+          "scene"
+        ],
+        "title": "CapabilityTokenResponse",
+        "type": "object"
+      },
+      "ErrorBody": {
+        "additionalProperties": false,
+        "description": "错误响应体中的 error 对象。\n\ncode 与两个布尔位是客户端分流的全部依据（D2 契约）：\n    - SCENE_AMBIGUOUS（409）：命中多个并列场景，客户端应弹选择框让用户选；\n    - SCENE_UNRESOLVED（422）：零命中，客户端应要求用户显式指定场景；\n    - SPEC_VERSION_INVALID（500）：配置故障，客户端不该重试，该找人修配置。\nretryable 与 allow_continue 直接取自 cep.core.errors.ERROR_SPECS，不在此另立\n一套口径：同一错误码在进程内与 HTTP 上必须给出同一个布尔组合。\n\n属性:\n    code: 错误码；来自 CEPErrorCode 的值，少数未分类故障用字符串码\n        （INVALID_REQUEST、INTERNAL_ERROR、MANIFEST_NOT_FOUND、TOOL_UNMAPPED）。\n    message: 面向使用者的中文说明。\n    retryable: 是否可在不改变外部条件的前提下重试。\n    allow_continue: 是否允许继续分析；False 表示必须 Fail Closed。\n    details: 结构化补充信息，例如字段名、provider 名、trace 标识。\n    request_id: 请求追踪标识；请求未带 X-Request-Id 时为 None。",
+        "properties": {
+          "allow_continue": {
+            "description": "是否允许继续分析；False 表示必须 Fail Closed",
+            "title": "Allow Continue",
+            "type": "boolean"
+          },
+          "code": {
+            "description": "错误码，客户端据此分流",
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": true,
+            "description": "结构化补充信息",
+            "title": "Details",
+            "type": "object"
+          },
+          "message": {
+            "description": "面向使用者的中文说明",
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "请求追踪标识",
+            "title": "Request Id"
+          },
+          "retryable": {
+            "description": "是否可重试",
+            "title": "Retryable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable",
+          "allow_continue"
+        ],
+        "title": "ErrorBody",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "additionalProperties": false,
+        "description": "全部错误响应的统一外壳，保证客户端只需解一层 error。",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody",
+            "description": "错误主体"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "additionalProperties": false,
+        "description": "GET /healthz 的响应：装配结果的只读快照。\n\n只报可达性事实，不做任何自检写入：健康检查被调用得极其频繁，一旦它开始\n读配置、写账本，就成了新的故障源。specs_loaded 与 profiles 用来回答\n「配置装进来了吗」，providers 用来回答「取数后端装进来了吗」。\n\n属性:\n    status: 固定为 ok；非 ok 由进程外监控按 HTTP 状态码判定。\n    specs_loaded: 已装载的 Spec 版本总数（跨场景累加）。\n    profiles: 已装载的场景名，按名字升序。\n    providers: 已装载的 provider_id，按名字升序。",
+        "properties": {
+          "profiles": {
+            "description": "已装载的场景名",
+            "items": {
+              "type": "string"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "providers": {
+            "description": "已装载的 provider_id",
+            "items": {
+              "type": "string"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "specs_loaded": {
+            "description": "已装载的 Spec 版本总数",
+            "minimum": 0.0,
+            "title": "Specs Loaded",
+            "type": "integer"
+          },
+          "status": {
+            "default": "ok",
+            "description": "服务状态",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "specs_loaded",
+          "profiles",
+          "providers"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "LatencyMs": {
+        "additionalProperties": false,
+        "description": "本次组装的各阶段耗时（毫秒）。\n\n用浮点而不是整数：这三个阶段全是进程内纯内存操作，实测在亚毫秒量级。\n取整会把它们全部压成 0，于是账本里有一组永远为 0 的耗时字段——有字段但\n没有值，比没有字段更糟，因为读的人会以为「已经测过了，就是很快」。\n保留三位小数后 0.042 这样的真实量级就能看出来。\n\n属性:\n    resolve: 阶段 1 场景解析耗时。\n    route: 阶段 3 语义路由耗时。\n    build: 阶段 4 上下文组装耗时。\n    total: 端到端总耗时。",
+        "properties": {
+          "build": {
+            "default": 0.0,
+            "description": "上下文组装耗时，毫秒，保留三位小数",
+            "minimum": 0.0,
+            "title": "Build",
+            "type": "number"
+          },
+          "resolve": {
+            "default": 0.0,
+            "description": "场景解析耗时，毫秒，保留三位小数",
+            "minimum": 0.0,
+            "title": "Resolve",
+            "type": "number"
+          },
+          "route": {
+            "default": 0.0,
+            "description": "语义路由耗时，毫秒，保留三位小数",
+            "minimum": 0.0,
+            "title": "Route",
+            "type": "number"
+          },
+          "total": {
+            "default": 0.0,
+            "description": "端到端总耗时，毫秒，保留三位小数",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "title": "LatencyMs",
+        "type": "object"
+      },
+      "ManifestBatchBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/manifests/batch 的请求体：批量上报账本记录。\n\n为什么要有批量入口：运行时自持执行之后不再逐条经 CEP 组装，账本记录改由\n运行时在本地批量产生后回传。逐条 POST 会让一条分析产生几十次网络往返，\n而账本是追加式事实，批量上报不改变「一次请求一行」的语义。\n\n属性:\n    records: 待追加的主记录，1 到 100 条；超出条数上限直接 422。",
+        "properties": {
+          "records": {
+            "description": "待追加的主记录，1 到 100 条",
+            "items": {
+              "$ref": "#/components/schemas/ManifestRecord"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Records",
+            "type": "array"
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "title": "ManifestBatchBody",
+        "type": "object"
+      },
+      "ManifestBatchResponse": {
+        "additionalProperties": false,
+        "description": "POST /v1/manifests/batch 的响应：本次落盘与幂等跳过的统计。\n\n为什么同时返回计数与标识清单：计数回答「这一批成功了吗」，标识清单回答\n「哪几条被跳过了」。只给计数时，客户端无法定位是哪条记录与已有事实冲突；\n只给清单时，调用方要自己数一遍才能打点。\n\n属性:\n    appended: 本次实际追加的条数。\n    skipped: 因 manifest_id 已存在而跳过的条数。\n    appended_ids: 实际追加的记录标识，按请求顺序。\n    skipped_ids: 被跳过的记录标识，按请求顺序。",
+        "properties": {
+          "appended": {
+            "description": "本次实际追加的条数",
+            "minimum": 0.0,
+            "title": "Appended",
+            "type": "integer"
+          },
+          "appended_ids": {
+            "description": "实际追加的记录标识，按请求顺序",
+            "items": {
+              "type": "string"
+            },
+            "title": "Appended Ids",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "因标识已存在而跳过的条数",
+            "minimum": 0.0,
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "skipped_ids": {
+            "description": "被跳过的记录标识，按请求顺序",
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "appended",
+          "skipped",
+          "appended_ids",
+          "skipped_ids"
+        ],
+        "title": "ManifestBatchResponse",
+        "type": "object"
+      },
+      "ManifestListItem": {
+        "additionalProperties": false,
+        "description": "账本列表里的一行，只放检索与列表展示需要的字段。\n\n刻意不回传 full record：列表接口一次可能返回上百条，把预载段、工具清单、\n冲突留痕全带上会让响应体膨胀到客户端无法解析，而这些内容的查看方是单条\n详情接口（GET /v1/manifests/{manifest_id}）。\n\n属性:\n    manifest_id: 账本标识，可直接用于详情接口。\n    bundle_id: 关联的上下文包标识。\n    profile: 场景名，便于按场景核对。\n    spec_version: 本次锁定的 Spec 版本。\n    outcome: 结果，取 success、degraded、blocked 之一。\n    ts: 落盘时刻的 ISO 8601 时间戳，带时区。",
+        "properties": {
+          "bundle_id": {
+            "description": "关联的上下文包标识",
+            "title": "Bundle Id",
+            "type": "string"
+          },
+          "manifest_id": {
+            "description": "账本标识",
+            "title": "Manifest Id",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "结果：success、degraded 或 blocked",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "profile": {
+            "description": "场景名",
+            "title": "Profile",
+            "type": "string"
+          },
+          "spec_version": {
+            "description": "本次锁定的 Spec 版本",
+            "title": "Spec Version",
+            "type": "string"
+          },
+          "ts": {
+            "description": "落盘时刻，ISO 8601 带时区",
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifest_id",
+          "bundle_id",
+          "profile",
+          "spec_version",
+          "outcome",
+          "ts"
+        ],
+        "title": "ManifestListItem",
+        "type": "object"
+      },
+      "ManifestListResponse": {
+        "additionalProperties": false,
+        "description": "账本列表响应。\n\n属性:\n    items: 按时间倒序的账本条目。\n    total: 本次返回的条数；与 limit 配合可判断是否还有更早的记录。",
+        "properties": {
+          "items": {
+            "description": "账本条目，按时间倒序",
+            "items": {
+              "$ref": "#/components/schemas/ManifestListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "description": "本次返回的条数",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ManifestListResponse",
+        "type": "object"
+      },
+      "ManifestRecord": {
+        "additionalProperties": false,
+        "description": "一次正式组装留下的账本记录。\n\nManifest 只追加不覆盖：任何后到的信息（如运行时用量）都以回写事件追加到\n同一文件，绝不回改已有行。因此本模型描述的是「落盘那一刻的事实」。\n\n属性:\n    manifest_id: 本次组装的记录标识，同时是账本文件名。\n    bundle_id: 关联的上下文包标识。\n    spec_version: 本次锁定的 Spec 版本。\n    profile: 场景名，便于按场景检索。\n    principal_ref: 请求主体引用，例如 sub:u-chenxf@sf。\n    resolved_by: 场景解析命中的优先级层级，让「为什么走这个场景」可追溯。\n    preloaded: 预载的稳定段清单。\n    tools_supplied: 下发给 Agent 的只读工具清单。\n    decisions: 决策留痕，如 route 与 degraded。\n    conflicts: 口径冲突与缺失留痕，不阻断分析。\n    dropped: 被剔除的来源及原因，供审计。\n    budget_declared: Spec 声明的预算上限，不是用量。\n    runtime_usage: 网关回写的实测用量；落盘时通常为 None，事后以事件回写。\n    latency_ms: 各阶段耗时。\n    outcome: 本次组装结果，取 success、degraded、blocked 之一。\n    error: 拦截原因（错误码与说明），仅非 success 时出现。\n    hash: 该记录内容的 sha256 摘要，计算时排除 hash 与 ts。\n    ts: 落盘时刻的 ISO 8601 时间戳，带时区。",
+        "properties": {
+          "budget_declared": {
+            "$ref": "#/components/schemas/BudgetDeclaredRecord",
+            "description": "Spec 声明的预算上限，不是用量"
+          },
+          "bundle_id": {
+            "description": "关联的上下文包标识",
+            "minLength": 1,
+            "title": "Bundle Id",
+            "type": "string"
+          },
+          "conflicts": {
+            "description": "口径冲突与缺失留痕",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "decisions": {
+            "additionalProperties": true,
+            "description": "决策留痕，例如 route 与 degraded",
+            "title": "Decisions",
+            "type": "object"
+          },
+          "dropped": {
+            "description": "被剔除的来源及原因",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Dropped",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "拦截原因，含错误码与说明，仅非 success 时出现",
+            "title": "Error"
+          },
+          "hash": {
+            "description": "记录内容摘要，形如 sha256:十六进制，计算时排除 hash 与 ts",
+            "minLength": 1,
+            "title": "Hash",
+            "type": "string"
+          },
+          "latency_ms": {
+            "$ref": "#/components/schemas/LatencyMs",
+            "description": "各阶段耗时，毫秒"
+          },
+          "manifest_id": {
+            "description": "本次组装的记录标识，同时是账本文件名",
+            "minLength": 1,
+            "title": "Manifest Id",
+            "type": "string"
+          },
+          "outcome": {
+            "default": "success",
+            "description": "本次组装结果：success、degraded 或 blocked",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "preloaded": {
+            "description": "预载的稳定段清单",
+            "items": {
+              "$ref": "#/components/schemas/PreloadedEntry"
+            },
+            "title": "Preloaded",
+            "type": "array"
+          },
+          "principal_ref": {
+            "description": "请求主体引用",
+            "minLength": 1,
+            "title": "Principal Ref",
+            "type": "string"
+          },
+          "profile": {
+            "description": "场景名，便于按场景检索",
+            "minLength": 1,
+            "title": "Profile",
+            "type": "string"
+          },
+          "resolved_by": {
+            "description": "场景解析命中的优先级层级，取值来自 ResolvedBy",
+            "minLength": 1,
+            "title": "Resolved By",
+            "type": "string"
+          },
+          "runtime_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "网关回写的实测用量；落盘时通常为 None，事后以事件回写"
+          },
+          "spec_version": {
+            "description": "本次锁定的 Spec 版本",
+            "minLength": 1,
+            "title": "Spec Version",
+            "type": "string"
+          },
+          "tools_supplied": {
+            "description": "下发给 Agent 的只读工具清单",
+            "items": {
+              "$ref": "#/components/schemas/ToolSupplied"
+            },
+            "title": "Tools Supplied",
+            "type": "array"
+          },
+          "ts": {
+            "description": "落盘时刻的 ISO 8601 时间戳，带时区偏移",
+            "minLength": 1,
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifest_id",
+          "bundle_id",
+          "spec_version",
+          "profile",
+          "principal_ref",
+          "resolved_by",
+          "budget_declared",
+          "hash",
+          "ts"
+        ],
+        "title": "ManifestRecord",
+        "type": "object"
+      },
+      "PreloadedEntry": {
+        "additionalProperties": false,
+        "description": "一条被预载进 Bundle 的稳定段。\n\n属性:\n    section: 段名，与 Spec 声明的段名一一对应（如 role_and_constraints）。\n    source: 该稳定段的来源标识；为 None 表示尚无可追溯出处。\n    reason: 预载理由，稳定段固定为 stable。",
+        "properties": {
+          "reason": {
+            "default": "stable",
+            "description": "预载理由；稳定段固定为 stable",
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "section": {
+            "description": "稳定段名，与 Spec 声明一致",
+            "minLength": 1,
+            "title": "Section",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "该稳定段的来源标识，例如 spec://timeliness-analysis@1.0.0#stable",
+            "title": "Source"
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "title": "PreloadedEntry",
+        "type": "object"
+      },
+      "Profile": {
+        "additionalProperties": false,
+        "description": "一次编译得到的场景执行说明。\n\n这是 GET /v1/profiles/{profile_name} 的响应体，也是 cep compile 写出的\n文件内容。字段顺序即产物顺序，改字段等于改对外契约。\n\n属性:\n    schema_version: 产物结构版本，当前固定为 1。\n    profile_name: 场景名，与 Spec 的 metadata.name 一致。\n    spec_version: 编译所用 Spec 的版本号。\n    spec_hash: 编译所用 Spec 的规范化内容摘要，形如 sha256:加 64 位十六进制；\n        与编译时刻无关，可用作 ETag 与变更检测的唯一依据。\n    compiled_at: 编译时刻的 ISO 8601 字符串（带时区）；不参与 spec_hash。\n    ttl_seconds: 产物有效期（秒），缺省 300，上限 900。\n    stable_sections: 稳定段清单，来自 Spec 的 rendering.stable。\n    tools: 只读工具清单，每个工具已固化场景级口径常量，并带上 Provider 的\n        接入通道（channel）与接入参数（channel_config）。\n    providers: 按 Provider 维度的接入视图，含用途、通道、权威性与权限模式。\n    budget: Token 预算声明。\n    policy: Spec 的 policy 原文，运行时按同一份治理策略执行。\n    intent_rules: 供运行时本地解析意图的规则清单。\n    turn_template: 轮次段渲染模板。\n    fail_closed: 关键事实缺失与口径冲突时的固定动作。\n    debug_fetch_endpoint: 仅调试用。只有当某 Provider 的 channel 为 http\n        （只能经 CEP 代理读取）时才给出 /v1/providers/{id}/read 的地址，\n        供本地 fixtures 调试；非 http 通道的 Provider 不会出现在这里。",
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/ProfileBudget",
+            "description": "Token 预算声明"
+          },
+          "compiled_at": {
+            "description": "编译时刻，ISO 8601 字符串，带时区",
+            "title": "Compiled At",
+            "type": "string"
+          },
+          "debug_fetch_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "调试通道：这是调试通道，不是主链路。仅当某 Provider 的 channel 为 http（只能经 CEP 代理读取）时给出 /v1/providers/{id}/read 的地址，供本地 fixtures 调试；非 http 通道的 Provider 不会出现在这里",
+            "title": "Debug Fetch Endpoint"
+          },
+          "fail_closed": {
+            "$ref": "#/components/schemas/ProfileFailClosed",
+            "description": "关键事实缺失与口径冲突时的固定动作"
+          },
+          "intent_rules": {
+            "description": "供运行时本地解析意图的规则清单",
+            "items": {
+              "$ref": "#/components/schemas/ProfileIntentRule"
+            },
+            "title": "Intent Rules",
+            "type": "array"
+          },
+          "policy": {
+            "additionalProperties": true,
+            "description": "Spec 的 policy 原文，运行时按同一份治理策略执行",
+            "title": "Policy",
+            "type": "object"
+          },
+          "profile_name": {
+            "description": "场景名，与 Spec 的 metadata.name 一致",
+            "minLength": 1,
+            "title": "Profile Name",
+            "type": "string"
+          },
+          "providers": {
+            "description": "按 Provider 维度的接入视图：用途、通道、权威性与权限模式",
+            "items": {
+              "$ref": "#/components/schemas/ProfileProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "schema_version": {
+            "default": 1,
+            "description": "产物结构版本，当前固定为 1",
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "spec_hash": {
+            "description": "编译所用 Spec 的规范化内容摘要，形如 sha256:加 64 位十六进制",
+            "title": "Spec Hash",
+            "type": "string"
+          },
+          "spec_version": {
+            "description": "编译所用 Spec 的版本号",
+            "minLength": 1,
+            "title": "Spec Version",
+            "type": "string"
+          },
+          "stable_sections": {
+            "description": "稳定段清单，来自 Spec 的 rendering.stable",
+            "items": {
+              "$ref": "#/components/schemas/StableSection"
+            },
+            "title": "Stable Sections",
+            "type": "array"
+          },
+          "tools": {
+            "description": "只读工具清单，每个工具已固化场景级口径常量并带接入通道",
+            "items": {
+              "$ref": "#/components/schemas/ProfileTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "ttl_seconds": {
+            "default": 300,
+            "description": "产物有效期（秒），缺省 300，上限 900",
+            "title": "Ttl Seconds",
+            "type": "integer"
+          },
+          "turn_template": {
+            "$ref": "#/components/schemas/ProfileTurnTemplate",
+            "description": "轮次段渲染模板"
+          }
+        },
+        "required": [
+          "profile_name",
+          "spec_version",
+          "spec_hash",
+          "compiled_at",
+          "budget",
+          "policy",
+          "turn_template",
+          "fail_closed"
+        ],
+        "title": "Profile",
+        "type": "object"
+      },
+      "ProfileBudget": {
+        "additionalProperties": false,
+        "description": "Token 预算：输入总量、输出预留与降级顺序。\n\n与 Spec 的 budget 同构，运行时据此裁剪上下文。CEP 仍然不自算 token\n（V3.2 原则 7），这里只声明上限。\n\n属性:\n    max_input: 上下文输入预算总量（token），必须大于 output_reserve。\n    output_reserve: 为模型输出预留的额度（token），不占用输入预算。\n    degrade_order: 超预算时的降级顺序，关键事实不进入该序列。",
+        "properties": {
+          "degrade_order": {
+            "description": "超预算时的降级顺序，关键事实不进入该序列",
+            "items": {
+              "type": "string"
+            },
+            "title": "Degrade Order",
+            "type": "array"
+          },
+          "max_input": {
+            "description": "上下文输入预算总量（token）",
+            "exclusiveMinimum": 0.0,
+            "title": "Max Input",
+            "type": "integer"
+          },
+          "output_reserve": {
+            "description": "为模型输出预留的额度（token）",
+            "minimum": 0.0,
+            "title": "Output Reserve",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_input",
+          "output_reserve"
+        ],
+        "title": "ProfileBudget",
+        "type": "object"
+      },
+      "ProfileFailClosed": {
+        "additionalProperties": false,
+        "description": "Fail Closed 声明：关键事实缺失与口径冲突时的固定动作。\n\n这两个动作必须由 Profile 显式声明，而不是留给运行时取默认值：默认值一旦\n漂移，同一份配置在不同运行时上的阻断行为就会不一致，事后无法解释\n「为什么这次没有产出」。\n\n属性:\n    on_critical_missing: 关键上下文缺失时是否阻断，恒为 true（取值为\n        fail_closed 时为真）。写成显式布尔位是为了让运行时不必解析字符串。\n    on_measure_conflict: 口径冲突时的处置，取 fail_closed 或\n        record_and_continue；当前编译产物固定为 fail_closed。",
+        "properties": {
+          "on_critical_missing": {
+            "description": "关键上下文缺失时是否阻断分析；true 表示必须 Fail Closed",
+            "title": "On Critical Missing",
+            "type": "boolean"
+          },
+          "on_measure_conflict": {
+            "description": "口径冲突时的处置：fail_closed 或 record_and_continue",
+            "title": "On Measure Conflict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "on_critical_missing",
+          "on_measure_conflict"
+        ],
+        "title": "ProfileFailClosed",
+        "type": "object"
+      },
+      "ProfileIntentRule": {
+        "additionalProperties": false,
+        "description": "一条供运行时本地解析意图的规则。\n\n运行时自持执行之后，场景判定不再由 CEP 完成：Profile 把自己场景对应的\n规则一起下发，运行时对任务文本做确定性子串匹配即可判断「这条任务是否属于\n本场景」，不需要任何远程调用。\n\n属性:\n    rule_id: 规则标识，由规则内容摘要派生，与文件书写顺序无关；\n        同一份规则集在任何机器上都得到同一个标识，便于留痕与去重。\n    keywords: 关键词列表，对任务文本做子串命中。\n    entities: 实体列表，用于二次确认区域与节点范围。\n    score: 命中全部模式时的得分上界（0 到 1），供运行时按同一口径排序。\n    profile: 目标场景名，与 Profile 的 profile_name 一致。",
+        "properties": {
+          "entities": {
+            "description": "实体列表，对任务文本做子串命中",
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "keywords": {
+            "description": "关键词列表，对任务文本做子串命中",
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
+          "profile": {
+            "description": "目标场景名，与本 Profile 一致",
+            "minLength": 1,
+            "title": "Profile",
+            "type": "string"
+          },
+          "rule_id": {
+            "description": "规则标识，由规则内容摘要派生",
+            "minLength": 1,
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "score": {
+            "description": "命中全部模式时的得分上界，取值 0 到 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule_id",
+          "score",
+          "profile"
+        ],
+        "title": "ProfileIntentRule",
+        "type": "object"
+      },
+      "ProfileProvider": {
+        "additionalProperties": false,
+        "description": "按 Provider 维度给出的接入视图。\n\n为什么 Profile 需要这一层：tools[] 是「按工具」的视图，一个工具背后可能是\n多个用途共用的 Provider；运行时若想直接按 Provider 接入（例如只需挂载一个\nMCP server，而不是逐个工具挂载），不必自己把「用途 → Provider」再推一遍。\n本视图与 tools[] 同源同一次编译产出，两者不可能不一致。\n\n属性:\n    provider_id: 提供方标识，与 Spec 的 sources[].provider 一致。\n    channel: 接入通道，取自 Provider 声明；缺省 mcp。\n    channel_config: 通道接入参数；相对路径保持相对并带 root_hint。\n    purposes: 本 Provider 在本场景承担的用途，按 Spec 声明顺序去重。\n    authority: 权威性，取自 Provider 声明；未声明时为 None。\n    acl_mode: 权限模式，取自 Provider 声明；未声明时为 None。",
+        "properties": {
+          "acl_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "权限模式，取自 Provider 声明；未声明时为 None",
+            "title": "Acl Mode"
+          },
+          "authority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "权威性，取自 Provider 声明；未声明时为 None",
+            "title": "Authority"
+          },
+          "channel": {
+            "default": "mcp",
+            "description": "接入通道：mcp、skill、cli 或 http，取自 Provider 声明",
+            "title": "Channel",
+            "type": "string"
+          },
+          "channel_config": {
+            "additionalProperties": true,
+            "description": "通道接入参数；相对路径保持相对并带 root_hint，由运行时自行解析",
+            "title": "Channel Config",
+            "type": "object"
+          },
+          "provider_id": {
+            "description": "提供方标识，与 Spec 的 sources 一致",
+            "minLength": 1,
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "purposes": {
+            "description": "本 Provider 在本场景承担的用途，按 Spec 声明顺序去重",
+            "items": {
+              "type": "string"
+            },
+            "title": "Purposes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider_id"
+        ],
+        "title": "ProfileProvider",
+        "type": "object"
+      },
+      "ProfileTool": {
+        "additionalProperties": false,
+        "description": "下发给运行时的只读工具及其已固化的场景级约束。\n\n字段与 08 文档「Bundle 的 tools 段」保持一致，便于运行时把 Profile 的\n工具段直接当作本地工具清单使用，不需要再做一次字段翻译。\n\n属性:\n    name: 工具名，即运行时看到的可调用名称。\n    kind: 工具通道类型，当前固定为 mcp。\n    channel: 该工具背后 Provider 的接入通道，取自 config/providers 的声明，\n        取值形如 mcp、skill、cli、http；缺省 mcp 与改造前的产物等价。\n    channel_config: 该通道的接入参数（MCP server 启动描述、Skill 路径或\n        CLI 命令）。相对路径保持相对，并附带 root_hint 说明相对哪个根解析。\n    description: 面向模型的中文说明，帮助判断该工具是否适用。\n    constraints: 调用约束。基线来自工具目录，指标类工具再叠加场景级口径\n        三键（measure、definition_version、valid_from）与完整口径清单。\n        不允许为空：空的约束等于没固化任何场景级常量，取数会退回到\n        「按任务文本猜口径」的老路。\n    authz: 鉴权声明（scope 与 readonly），只读约束在此体现。",
+        "properties": {
+          "argument_defaults": {
+            "additionalProperties": true,
+            "description": "场景级默认参数，运行时与本轮模型给出的参数合并（模型优先）。用于补齐「本场景恒定」或「必须由任务生成」的必填参数；字符串值里的 {task} 由运行时替换为本轮任务文本。",
+            "title": "Argument Defaults",
+            "type": "object"
+          },
+          "authz": {
+            "additionalProperties": true,
+            "description": "鉴权声明，含 scope 与 readonly 两项",
+            "title": "Authz",
+            "type": "object"
+          },
+          "channel": {
+            "default": "mcp",
+            "description": "Provider 的接入通道：mcp、skill、cli 或 http，取自 Provider 声明",
+            "title": "Channel",
+            "type": "string"
+          },
+          "channel_config": {
+            "additionalProperties": true,
+            "description": "通道接入参数；相对路径保持相对并带 root_hint，由运行时自行解析",
+            "title": "Channel Config",
+            "type": "object"
+          },
+          "constraints": {
+            "additionalProperties": true,
+            "description": "调用约束，已固化场景级口径常量，不允许为空",
+            "title": "Constraints",
+            "type": "object"
+          },
+          "description": {
+            "description": "面向模型的中文说明",
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "kind": {
+            "default": "mcp",
+            "description": "工具通道类型，当前固定为 mcp",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "工具名",
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "constraints"
+        ],
+        "title": "ProfileTool",
+        "type": "object"
+      },
+      "ProfileTurnTemplate": {
+        "additionalProperties": false,
+        "description": "轮次段模板：运行时本地渲染每一轮任务上下文用的骨架。\n\n轮次段只允许 task_context 一个段名（Spec 的 V4 白名单），业务知识一律\n走工具按需取回。这里下发的是「怎么描述这一轮任务」的固定措辞，\n运行时把本轮的 task 填进去即可，不需要再向 CEP 请求。\n\n属性:\n    section: 段名，固定为 task_context。\n    content: 段正文模板，原样取自提示词目录。",
+        "properties": {
+          "content": {
+            "description": "段正文模板，原样取自提示词目录",
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "section": {
+            "description": "段名，固定为 task_context",
+            "minLength": 1,
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "content"
+        ],
+        "title": "ProfileTurnTemplate",
+        "type": "object"
+      },
+      "ProviderReadBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/providers/{provider_id}/read 的请求体。\n\n这是 P2-3 的 Provider 直读入口：只做「按 purpose 取数 + 数据级 ACL」，\n不做语义路由、不做场景解析、不做组装。它存在的意义是让运行时不再经\n/v1/tools/invoke 的「CEP 代理」语义，但仍复用 Provider 的连接与凭据。\n\n属性:\n    purpose: 取数用途（metric_definitions 等），用于反查工具与所需 scope。\n    constraints: 口径约束，例如 measure 与 definition_version；\n        原样下发给 Provider，本层不解释、不补默认值。\n    task: 当前任务原文，Provider 可能需要它做相关性判断。",
+        "properties": {
+          "constraints": {
+            "additionalProperties": true,
+            "description": "口径约束，例如 measure 与 definition_version；原样下发",
+            "title": "Constraints",
+            "type": "object"
+          },
+          "purpose": {
+            "description": "取数用途，例如 metric_definitions",
+            "minLength": 1,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "task": {
+            "description": "当前任务原文",
+            "minLength": 1,
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "task"
+        ],
+        "title": "ProviderReadBody",
+        "type": "object"
+      },
+      "ProviderReadResponse": {
+        "additionalProperties": false,
+        "description": "POST /v1/providers/{provider_id}/read 的成功响应。\n\n返回的是证据而不是上下文段：每条片段自带 source_uri、version、valid_from\n与 taint，调用方的结论必须能指回这些出处。本接口不裁剪片段字段，也不改写\n片段内容——证据一旦在传输层被改写，来源追溯就失去意义。\n\n属性:\n    provider_id: 实际执行取数的提供方标识。\n    purpose: 本次取数的业务用途，原样回显便于对账。\n    principal: 本次取数认定的主体引用（来自凭证或请求头）。\n    scene: 凭证绑定的场景名；请求头身份时为 None。\n    fragments: 片段列表，每条的完整字段见 cep.provider.Fragment。\n    filtered_out: 被授权过滤掉的条数，用于判断空结果是否正常。\n    latency_ms: Provider 侧实测耗时（毫秒）。\n    warnings: 面向使用者的中文提示，例如 scope 未授权。",
+        "properties": {
+          "filtered_out": {
+            "description": "被授权过滤掉的条数",
+            "minimum": 0.0,
+            "title": "Filtered Out",
+            "type": "integer"
+          },
+          "fragments": {
+            "description": "证据片段，每条带来源与有效期",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Fragments",
+            "type": "array"
+          },
+          "latency_ms": {
+            "description": "Provider 实测耗时，毫秒",
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "principal": {
+            "description": "本次取数认定的主体引用",
+            "minLength": 1,
+            "title": "Principal",
+            "type": "string"
+          },
+          "provider_id": {
+            "description": "实际执行取数的提供方标识",
+            "minLength": 1,
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "purpose": {
+            "description": "本次取数的业务用途",
+            "minLength": 1,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "凭证绑定的场景名；使用请求头身份时为 None",
+            "title": "Scene"
+          },
+          "warnings": {
+            "description": "面向使用者的中文提示",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider_id",
+          "purpose",
+          "principal",
+          "fragments",
+          "filtered_out",
+          "latency_ms",
+          "warnings"
+        ],
+        "title": "ProviderReadResponse",
+        "type": "object"
+      },
+      "ResolveRequestBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/context/resolve 的请求体。\n\n字段与 cep.pipeline.ResolveRequest 的输入部分一一对应，唯一的删减是\ngranted_scopes：它由 X-CEP-Scopes 请求头提供，body 里不接受（D1 契约）。\n\n属性:\n    agent_id: 发起请求的 Agent 标识，进账本供审计。\n    task: 用户任务原文，场景解析与度量匹配都读它。\n    session_id: 会话标识，用于把同一会话的多次解析串起来。\n    scene_hint: 用户显式选择的场景名；None 表示交给解析链推断。\n    default_profile: Agent 创建时配置的默认场景；None 表示未配置。\n    runtime: Runtime 侧补充信息（注入点、运行环境），本层只透传不解释。\n    model: Runtime 侧的模型信息（模型名、版本等），只透传不解释。\n        内部 ResolveRequest 只有一个 runtime 透传位，因此本字段在装配时\n        以 runtime[\"model\"] 的形式合并进去，不静默丢弃。",
+        "properties": {
+          "agent_id": {
+            "description": "发起请求的 Agent 标识",
+            "minLength": 1,
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "default_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent 创建时配置的默认场景；空表示未配置",
+            "title": "Default Profile"
+          },
+          "model": {
+            "additionalProperties": true,
+            "description": "Runtime 侧模型信息，装配时并入 runtime 透传",
+            "title": "Model",
+            "type": "object"
+          },
+          "runtime": {
+            "additionalProperties": true,
+            "description": "Runtime 侧补充信息，本层只透传不解释",
+            "title": "Runtime",
+            "type": "object"
+          },
+          "scene_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "用户显式选择的场景名；空表示交给解析链推断",
+            "title": "Scene Hint"
+          },
+          "session_id": {
+            "description": "会话标识",
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "task": {
+            "description": "用户任务原文",
+            "minLength": 1,
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "task",
+          "session_id"
+        ],
+        "title": "ResolveRequestBody",
+        "type": "object"
+      },
+      "ResolveResponseBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/context/resolve 的成功响应。\n\n三段产物各回答一个审计问题：resolution 回答「为什么是这个场景」，\ndecision 回答「为什么用这些来源与口径」，bundle 回答「Agent 最终拿到了什么」。\n三者都以 dict 形式返回，字段演进交给内部模型，HTTP 契约只保证键存在。\n\n属性:\n    bundle: ContextBundle 的 JSON 表示。\n    resolution: Resolution 的 JSON 表示。\n    decision: RouteDecision 的 JSON 表示。\n    manifest_id: 本次落盘使用的账本标识，客户端可用它回查审计记录。\n    bundle_id: 本次组装的上下文包标识。",
+        "properties": {
+          "bundle": {
+            "additionalProperties": true,
+            "description": "上下文包，对应 ContextBundle 的 JSON 表示",
+            "title": "Bundle",
+            "type": "object"
+          },
+          "bundle_id": {
+            "description": "上下文包标识",
+            "title": "Bundle Id",
+            "type": "string"
+          },
+          "decision": {
+            "additionalProperties": true,
+            "description": "语义路由决策，对应 RouteDecision",
+            "title": "Decision",
+            "type": "object"
+          },
+          "manifest_id": {
+            "description": "账本标识，用于回查 Manifest",
+            "title": "Manifest Id",
+            "type": "string"
+          },
+          "resolution": {
+            "additionalProperties": true,
+            "description": "场景解析结果，对应 Resolution",
+            "title": "Resolution",
+            "type": "object"
+          }
+        },
+        "required": [
+          "bundle",
+          "resolution",
+          "decision",
+          "manifest_id",
+          "bundle_id"
+        ],
+        "title": "ResolveResponseBody",
+        "type": "object"
+      },
+      "RuntimeUsage": {
+        "additionalProperties": false,
+        "description": "Runtime 或模型网关在调用后回写的实际 token 用量。\n\n字段来源（这条是整条约束的关键，改动前请先读 V3.2 原则 7）:\n    input_tokens 的值只能由 Runtime 或模型网关在真实调用之后写入，\n    通常经 ManifestWriter.attach_runtime_usage 以追加事件的形式落到账本。\n    CEP 自己绝不计算、绝不估算这个数值——Engine 不调 LLM 完成组装，\n    自建 tokenizer 只会与计费侧形成双口径。\n\n因此本类没有、也不允许新增任何「CEP 侧估算」字段：CEP 侧唯一合法的时间点\n是「收到网关回报」，在此之前 runtime_usage 保持为 None。\n\n属性:\n    input_tokens: 网关或 Runtime 实测的输入用量，计费侧权威值。\n    source: 回写方标识，例如 model_gateway。\n    measured_by: 计量实现标识，例如 claude-agent-sdk。",
+        "properties": {
+          "input_tokens": {
+            "description": "输入用量实测值，只能由 Runtime 或模型网关回写（计费侧权威值），CEP 不自算、不估算",
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "measured_by": {
+            "description": "计量实现标识，例如 claude-agent-sdk",
+            "minLength": 1,
+            "title": "Measured By",
+            "type": "string"
+          },
+          "source": {
+            "description": "回写方标识，例如 model_gateway",
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "source",
+          "measured_by"
+        ],
+        "title": "RuntimeUsage",
+        "type": "object"
+      },
+      "RuntimeUsageBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/manifests/{manifest_id}/runtime-usage 的请求体。\n\n这三个字段的值只能由 Runtime 或模型网关在真实调用之后给出（V3.2 原则 7：\nEngine 不自算 token）。CEP 侧只做落盘，不校验数值是否「合理」——它没有\n资格校验自己算不出来的量。\n\n属性:\n    input_tokens: 网关实测的输入用量，计费侧权威值。\n    source: 回写方标识，例如 model_gateway。\n    measured_by: 计量实现标识，例如 claude-agent-sdk。",
+        "properties": {
+          "input_tokens": {
+            "description": "网关回写的输入用量实测值",
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "measured_by": {
+            "description": "计量实现标识，例如 claude-agent-sdk",
+            "minLength": 1,
+            "title": "Measured By",
+            "type": "string"
+          },
+          "source": {
+            "description": "回写方标识，例如 model_gateway",
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "source",
+          "measured_by"
+        ],
+        "title": "RuntimeUsageBody",
+        "type": "object"
+      },
+      "StableSection": {
+        "additionalProperties": false,
+        "description": "稳定段：长期不变的角色与硬约束正文。\n\n稳定段是模型中可复用前缀缓存的部分，因此它必须自含正文：运行时不能再回查\n提示词目录，否则每一轮都要多一次远程调用，编译下发就失去意义。\n\n属性:\n    section: 段名，与 Spec 的 rendering.stable 声明一一对应。\n    content: 段正文，原样取自提示词目录（含换行与缩进）。\n    source: 可追溯出处，形如 prompt://cep/stable/段名；为空表示该段无固定出处。",
+        "properties": {
+          "content": {
+            "description": "段正文，原样取自提示词目录",
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "section": {
+            "description": "段名，与 Spec 的 rendering.stable 对应",
+            "minLength": 1,
+            "title": "Section",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可追溯出处，形如 prompt://cep/stable/段名；为空表示无固定出处",
+            "title": "Source"
+          }
+        },
+        "required": [
+          "section",
+          "content"
+        ],
+        "title": "StableSection",
+        "type": "object"
+      },
+      "ToolInvokeBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/tools/invoke 的请求体：HTTP 形态的 MCP Facade 入参。\n\n能力供给模式下，Agent 主模型在分析过程中按需调只读工具；本接口是那次调用\n的 HTTP 落点。请求体只描述「要什么」，不描述「我是谁」——身份仍走请求头\n（D1 契约），因为再次鉴权必须基于平台侧已确认的主体，而不是工具调用方自述。\n\n属性:\n    task: 当前任务原文，Provider 可能需要它做相关性判断。\n    purpose: 工具用途（metric_definitions 等），用于从工具目录反查工具名。\n    constraints: 口径约束，例如 measure、definition_version；原样下发给 Provider。\n    on_date: 口径生效判断的基准日期；None 表示按 Provider 默认语义处理。",
+        "properties": {
+          "constraints": {
+            "additionalProperties": true,
+            "description": "口径约束，例如 measure 与 definition_version",
+            "title": "Constraints",
+            "type": "object"
+          },
+          "on_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "口径生效判断的基准日期；空表示不按日期过滤",
+            "title": "On Date"
+          },
+          "purpose": {
+            "description": "工具用途，例如 metric_definitions",
+            "minLength": 1,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "task": {
+            "description": "当前任务原文",
+            "minLength": 1,
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task",
+          "purpose"
+        ],
+        "title": "ToolInvokeBody",
+        "type": "object"
+      },
+      "ToolInvokeResponse": {
+        "additionalProperties": false,
+        "description": "POST /v1/tools/invoke 的响应：一次取数的结果。\n\nfragments 每条必须自带 source_uri、version、valid_from、taint：能力供给模式\n的落地要求是「证据自带出处」，没有出处的片段无法进入任何结论。本接口把它们\n原样返回，不在 API 层裁剪，避免客户端拿到一份无法溯源的证据。\n\n属性:\n    provider_id: 实际执行取数的提供方标识。\n    purpose: 本次取数的业务用途，原样回显便于客户端对账。\n    fragments: 片段列表，每条的完整字段见 cep.provider.Fragment。\n    filtered_out: 被授权过滤掉的条数，用于判断「空结果」是否正常。\n    latency_ms: Provider 侧实测耗时（毫秒），不是估算值。\n    warnings: 面向使用者的中文提示，例如 scope 未授权。",
+        "properties": {
+          "filtered_out": {
+            "description": "被授权过滤掉的条数",
+            "minimum": 0.0,
+            "title": "Filtered Out",
+            "type": "integer"
+          },
+          "fragments": {
+            "description": "证据片段，每条带 source_uri、version、valid_from 与 taint",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Fragments",
+            "type": "array"
+          },
+          "latency_ms": {
+            "description": "Provider 实测耗时，毫秒",
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "provider_id": {
+            "description": "实际执行取数的提供方标识",
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "purpose": {
+            "description": "本次取数的业务用途",
+            "title": "Purpose",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "面向使用者的中文提示",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider_id",
+          "purpose",
+          "fragments",
+          "filtered_out",
+          "latency_ms",
+          "warnings"
+        ],
+        "title": "ToolInvokeResponse",
+        "type": "object"
+      },
+      "ToolSupplied": {
+        "additionalProperties": false,
+        "description": "一个下发给 Agent 的只读工具及其约束与鉴权声明。\n\n属性:\n    name: 工具名，即 Agent 侧看到的可调用名称。\n    constraints: 调用约束，指标类工具会带口径三键（measure、definition_version 等）。\n    authz: 鉴权声明，含 scope 与 readonly，只读约束在此体现。",
+        "properties": {
+          "authz": {
+            "additionalProperties": true,
+            "description": "鉴权声明，含 scope 与 readonly",
+            "title": "Authz",
+            "type": "object"
+          },
+          "constraints": {
+            "additionalProperties": true,
+            "description": "调用约束，原样记录下发给 Agent 的内容",
+            "title": "Constraints",
+            "type": "object"
+          },
+          "name": {
+            "description": "工具名",
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ToolSupplied",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "CepPrincipal": {
+        "description": "主体引用，形如 sub:u-chenxf@sf 或 svc:model-gateway。身份只从请求头传入，请求体携带身份字段会被拒绝。",
+        "in": "header",
+        "name": "X-CEP-Principal",
+        "type": "apiKey"
+      },
+      "CepScopes": {
+        "description": "能力域列表，逗号分隔，例如 metric:read:sc,rag:read:kb。缺省为空表示未授予任何能力域。",
+        "in": "header",
+        "name": "X-CEP-Scopes",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "description": "CEP（企业统一上下文工程平台）的 HTTP API。\n\n【能力供给模式】本平台不预取业务数据塞进上下文，只下发只读工具与口径约束；Agent 主模型在分析过程中经 POST /v1/tools/invoke 按需取回证据，每条证据自带 source_uri、版本与有效期，保证结论可溯源。\n\n【Engine 不自算 token】上下文预算只声明 Spec 规定的上限（budget_declared）；实际用量只能由 Runtime 或模型网关在真实调用之后经 POST /v1/manifests/{manifest_id}/runtime-usage 回写，CEP 只记录不计算。\n\n【鉴权为 MVP 降级方案】身份只通过请求头 X-CEP-Principal（形如 sub:u-chenxf@sf）与 X-CEP-Scopes（逗号分隔的能力域 scope）传递，请求体不接受任何身份字段。缺失主体一律返回 401 AUTH_INVALID。该方案不代表已达到生产鉴权水平，真实凭证体系将在 W5 接入 DSH 时替换。\n\n【错误码分流】所有错误响应统一为 error.code、error.retryable、error.allow_continue 与 error.details 四项。SCENE_AMBIGUOUS（409）与 SCENE_UNRESOLVED（422）属于「该问用户」，SPEC_VERSION_INVALID（500）属于「该修配置」，客户端应只按 code 分流，不需要解析中文说明。",
+    "title": "CEP Context Engineering Platform",
+    "version": "0.3.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/healthz": {
+      "get": {
+        "description": "返回装配结果的只读快照。\n\n只读不写：健康检查被调用得极其频繁，一旦它开始落账或修改状态，就会成为新的\n故障源。specs_loaded 按「场景数乘版本数」统计，回答的是「配置资产装进来了吗」；\nproviders 回答的是「取数后端装进来了吗」。两者都为 0 说明装配虽然成功但资产\n为空，属于配置错误，值得在监控里报警。\n\n参数:\n    state: 应用依赖。\n\n返回:\n    HealthResponse：状态、已装载的 Spec 数量、场景名与提供方标识。",
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "健康检查"
+      }
+    },
+    "/v1/capability-tokens": {
+      "post": {
+        "description": "签发一张 capability token，供运行时直连 Provider 取数。\n\n凭证的语义是「代某个主体、在某个场景里、拥有这些能力域」，三项缺一不可：\n只有主体与 scope 时，一个为客诉分析签发的凭证就能读时效分析的口径；\n只有场景时无法回答取数代表谁。因此 scene 必须能在注册表里定位到已发布\nSpec，直读端点再按该 Spec 的 sources 做数据级 ACL。\n\n为什么要求 scope 是调用方自身授权范围的子集：签发是提权动作。不校验子集时，\n任何持有请求头身份的主体都能为自己签发任意能力域的凭证，平台级鉴权形同虚设。\n调用方自身没有的能力域，它不该能替别人签发。\n\nttl 截断：请求值超过 900 秒按 900 截断，响应里回显截断后的真实过期时刻。\n不回显真实值会让调用方按原始 TTL 计算刷新时机，在真实过期之后继续使用凭证。\n\n参数:\n    payload: 请求体（主体、scope 列表、场景、可选有效期）。\n    state: 应用依赖，用于校验场景是否已发布。\n    principal: 已鉴权的主体引用（签发方）。\n    scopes: 签发方自身已授予的能力域 scope 列表。\n\n返回:\n    CapabilityTokenResponse：凭证、真实过期时刻、实际授予的 scope 与场景。\n\n异常:\n    ApiError: 场景不存在（404，PROFILE_NOT_FOUND）或请求的 scope 超出\n        签发方授权范围（403，PERMISSION_DENIED）。\n    CEPError: 请求头缺失主体（401，AUTH_INVALID）。",
+        "operationId": "create_capability_token_v1_capability_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilityTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少或无法解析 X-CEP-Principal）"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "请求的 scope 超出调用方自身已授权范围：code=PERMISSION_DENIED（禁止为自身没有的能力域签发凭证）"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "签发场景不存在：code=PROFILE_NOT_FOUND"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "语义不可处理或参数非法：code=SCENE_UNRESOLVED（零命中，需用户补场景）、UPSTREAM_CONTENT_TAINTED 或 INVALID_REQUEST（请求体不符合契约）"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          }
+        },
+        "security": [
+          {
+            "CepPrincipal": [],
+            "CepScopes": []
+          }
+        ],
+        "summary": "签发直连取数用的能力凭证"
+      }
+    },
+    "/v1/context/resolve": {
+      "post": {
+        "description": "按五步流水线组装一次上下文，并把结果写进账本。\n\n身份与权限先于业务处理：principal 与 scopes 两个依赖在函数体之前完成校验，\n缺失 X-CEP-Principal 时直接 401 AUTH_INVALID，且不落任何账本记录——连主体都\n不确定时，记录一条拦截事实没有审计价值（D1 契约）。\n\n标识生成：bundle_id、manifest_id、route_id 由本层用 ULID 生成后注入流水线。\n流水线自身不生成标识（保证同一输入同一输出），而 HTTP 每次请求都是新事实，\n因此标识必须由这一层分配。\n\n落账策略分两路：\n    - 成功（含降级）：build_record 映射产物后 append。append 失败不吞异常，\n      由处理器返回 500——账本缺失等于本次注入不可审计；\n    - 拦截：内层捕获 CEPError，先落一条 outcome 为 blocked 的记录，再把原\n      异常原样抛给异常处理器，保证客户端拿到的 code 仍是业务码（D2 契约）。\n      落账自身失败只记日志，不覆盖原始拦截原因。\n\n参数:\n    payload: 请求体，只含业务输入（身份在请求头）。\n    state: 应用依赖。\n    principal: 已鉴权的主体引用。\n    scopes: 已鉴权的能力域 scope 列表。\n    on_date: 口径生效基准日；None 表示按 Provider 默认语义。\n\n返回:\n    ResolveResponseBody：三段产物加上本次使用的两个标识。\n\n异常:\n    CEPError: 场景无法确定、权限不足或关键来源缺失。\n    ManifestError: 账本落盘失败（成功路径）。",
+        "operationId": "resolve_context_v1_context_resolve_post",
+        "parameters": [
+          {
+            "description": "口径生效判断的基准日期（YYYY-MM-DD）；省略时按 Provider 默认语义",
+            "in": "query",
+            "name": "on_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "口径生效判断的基准日期（YYYY-MM-DD）；省略时按 Provider 默认语义",
+              "title": "On Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResponseBody"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "接口用法问题：code=TOOL_UNMAPPED（用途或 Provider 映射缺失）"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少或无法解析 X-CEP-Principal）"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "权限不足：code=PERMISSION_DENIED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "资源不存在：code=MANIFEST_NOT_FOUND（账本里没有该标识）"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "冲突需用户裁决：code=SCENE_AMBIGUOUS（命中多个并列场景，客户端应弹选择框）或 METRIC_DEFINITION_CONFLICT（口径冲突）"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "语义不可处理或参数非法：code=SCENE_UNRESOLVED（零命中，需用户补场景）、UPSTREAM_CONTENT_TAINTED 或 INVALID_REQUEST（请求体不符合契约）"
+          },
+          "424": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "依赖条件不满足：code=CRITICAL_CONTEXT_MISSING（关键来源缺失）或 BUDGET_EXCEEDED（关键上下文装不进预算）"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Runtime 契约不一致：code=RUNTIME_CONTRACT_MISMATCH"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider 不可用：code=PROVIDER_UNAVAILABLE"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider 超时：code=PROVIDER_TIMEOUT"
+          }
+        },
+        "security": [
+          {
+            "CepPrincipal": [],
+            "CepScopes": []
+          }
+        ],
+        "summary": "解析上下文并落一条 Manifest"
+      }
+    },
+    "/v1/manifests": {
+      "get": {
+        "description": "按时间倒序返回最近的账本条目。\n\n分页用 limit 而不是 offset：账本是追加式的，offset 分页在新增记录时会漏行，\n而「最近 N 条」是排查与巡检的真实需求。更早的记录请用 on_date 缩小范围。\n\n参数:\n    state: 应用依赖。\n    limit: 返回条数上限，取值 1 到 200。\n    profile: 场景名过滤；None 表示不限。\n    outcome: 结果过滤；None 表示不限。\n    on_date: 日期过滤；None 表示不限。\n\n返回:\n    ManifestListResponse：条目列表与本次条数。\n\n异常:\n    ManifestError: 账本里存在损坏文件（由处理器映射为 500，不静默跳过）。",
+        "operationId": "list_manifests_v1_manifests_get",
+        "parameters": [
+          {
+            "description": "返回条数上限",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "返回条数上限",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "按场景名过滤",
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按场景名过滤",
+              "title": "Profile"
+            }
+          },
+          {
+            "description": "按结果过滤：success、degraded 或 blocked",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(success|degraded|blocked)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按结果过滤：success、degraded 或 blocked",
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "只取该日期（统一时区）的记录",
+            "in": "query",
+            "name": "on_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只取该日期（统一时区）的记录",
+              "title": "On Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少或无法解析 X-CEP-Principal）"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "语义不可处理或参数非法：code=SCENE_UNRESOLVED（零命中，需用户补场景）、UPSTREAM_CONTENT_TAINTED 或 INVALID_REQUEST（请求体不符合契约）"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          }
+        },
+        "security": [
+          {
+            "CepPrincipal": []
+          }
+        ],
+        "summary": "按场景、结果与日期检索账本"
+      }
+    },
+    "/v1/manifests/batch": {
+      "post": {
+        "description": "批量追加账本记录，按 manifest_id 幂等。\n\n为什么幂等是硬要求：运行时自持执行之后，账本记录在本地产生再回传，\n网络超时、进程重启都会导致同一批记录被重传。若不按标识去重，账本里\n会出现多份内容相同的主记录，读取层要么报「同一标识内容不同」，\n要么静默取其一——两种结果都让「一次请求一行」的审计前提失效。\n\n去重范围包含同一批内的重复：先取一次账本索引，再把本批已追加的标识\n记进去，因此同一批里写两遍同一个 manifest_id，第二次同样计入 skipped。\n\n鉴权：只放行 RUNTIME_USAGE_WRITERS 与 sub: 前缀主体（见\n_can_append_manifest_batch）。账本是追加式审计事实，允许任意主体写入会让\n「谁报的数」失去意义。\n\n参数:\n    payload: 请求体，含 1 到 100 条主记录。\n    state: 应用依赖。\n    principal: 已鉴权的主体引用。\n\n返回:\n    ManifestBatchResponse：追加与跳过的条数及标识清单。\n\n异常:\n    ApiError: 回写方不在白名单（403，PERMISSION_DENIED）。\n    ManifestError: 落盘失败（由处理器映射为 500）。",
+        "operationId": "append_manifest_batch_v1_manifests_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManifestBatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestBatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少或无法解析 X-CEP-Principal）"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "回写方不在白名单：code=PERMISSION_DENIED（本接口面向运行时适配器与 sub: 前缀主体，普通业务主体不可直接追加账本记录）"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "语义不可处理或参数非法：code=SCENE_UNRESOLVED（零命中，需用户补场景）、UPSTREAM_CONTENT_TAINTED 或 INVALID_REQUEST（请求体不符合契约）"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          }
+        },
+        "security": [
+          {
+            "CepPrincipal": []
+          }
+        ],
+        "summary": "批量追加账本记录（按 manifest_id 幂等）"
+      }
+    },
+    "/v1/manifests/{manifest_id}": {
+      "get": {
+        "description": "返回一条账本记录的完整字段（已合并网关回写的运行时用量）。\n\n返回的是原始记录结构，而不是另建一套响应模型：账本是审计事实，字段就是\n事实的字段名。字段集合与 08 文档「Manifest 节选」、以及账本模型\nManifestRecord 严格一致，接口不再另造别名——多一套叫法就要多一张翻译表，\n调用方迟早会按错的那套取值。\n\n参数:\n    manifest_id: 账本标识。\n    state: 应用依赖。\n\n返回:\n    记录的 JSON 表示，字段与账本模型一致。\n\n异常:\n    ApiError: 账本里没有该标识（404，MANIFEST_NOT_FOUND）。",
+        "operationId": "get_manifest_v1_manifests__manifest_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "title": "Manifest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Manifest V1 Manifests  Manifest Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少或无法解析 X-CEP-Principal）"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "资源不存在：code=MANIFEST_NOT_FOUND（账本里没有该标识）"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "语义不可处理或参数非法：code=SCENE_UNRESOLVED（零命中，需用户补场景）、UPSTREAM_CONTENT_TAINTED 或 INVALID_REQUEST（请求体不符合契约）"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          }
+        },
+        "security": [
+          {
+            "CepPrincipal": []
+          }
+        ],
+        "summary": "查看单条账本记录"
+      }
+    },
+    "/v1/manifests/{manifest_id}/runtime-usage": {
+      "post": {
+        "description": "把 Runtime 或模型网关实测的输入用量追加到该账本记录。\n\n这是 Runtime 或模型网关的专用回写入口，不是客户端接口：CEP 自己不算 token\n（V3.2 原则 7），因为它没有、也不该有与计费侧一致的 tokenizer；自算一份必然\n与网关账单形成双口径。因此本接口只接收「已经发生的事实」，原样落盘。\n\n落盘方式是追加事件，不是改写历史行：主记录行回答「落盘那一刻是什么样」，\n实测用量是之后才发生的事实，两者以两行并存，读取时由 ManifestReader 合并成\n视图。账本里已写入的行永远不会被重写。\n\n写入口有两道校验，缺一不可：\n    1. 请求头身份：principal 依赖在函数体之前执行，缺失 X-CEP-Principal 时\n       直接 401 AUTH_INVALID，账本一行都不写；\n    2. 回写方白名单：principal 必须落在 RUNTIME_USAGE_WRITERS 里，否则\n       403 PERMISSION_DENIED。账本用量是计费与审计的交叉点，允许任意主体\n       写入会让「谁报的数」失去意义，因此这里按主体精确匹配，而不是按 scope\n       放宽——本接口不面向普通业务客户端。\n\n白名单是 MVP 形态，不是终态：它只回答「允许谁来报」，不回答「这条报文是否\n真的来自那个主体」（请求头身份本身可伪造）。W5 接入 DSH 时改为签名校验，\n届时「谁报的数」由凭证背书，白名单这道判断随之移除。\n\n参数:\n    manifest_id: 被回写的账本标识。\n    payload: 网关回写的三个字段。\n    state: 应用依赖。\n    principal: 已鉴权的主体引用，用于白名单判定。\n\n返回:\n    回写结果，含标识与本次落盘的用量视图。\n\n异常:\n    ApiError: 回写方不在白名单（403，PERMISSION_DENIED）。\n    ApiError: 账本里没有该标识（404，MANIFEST_NOT_FOUND）。",
+        "operationId": "attach_runtime_usage_v1_manifests__manifest_id__runtime_usage_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "title": "Manifest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimeUsageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Attach Runtime Usage V1 Manifests  Manifest Id  Runtime Usage Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少或无法解析 X-CEP-Principal）"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "回写方不在白名单：code=PERMISSION_DENIED（本接口是网关专用回写入口，普通业务主体不可写入账本用量）"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "资源不存在：code=MANIFEST_NOT_FOUND（账本里没有该标识）"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "语义不可处理或参数非法：code=SCENE_UNRESOLVED（零命中，需用户补场景）、UPSTREAM_CONTENT_TAINTED 或 INVALID_REQUEST（请求体不符合契约）"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          }
+        },
+        "security": [
+          {
+            "CepPrincipal": []
+          }
+        ],
+        "summary": "回写运行时实测用量（Runtime 或模型网关专用）"
+      }
+    },
+    "/v1/profiles/{profile_name}": {
+      "get": {
+        "description": "把场景配置编译成 Profile 下发，支持 ETag 条件请求。\n\n这是运行时自持执行的入口：拿到 Profile 之后，运行时本地解析意图、本地渲染\n轮次段、按已固化的口径常量直连 Provider 取数，不再每轮回源。因此响应体必须\n自含全部执行说明（稳定段正文、工具约束、口径常量、预算、Fail Closed 动作），\n任何一项缺失都会把运行时推回「每轮问 CEP」的老路。\n\n为什么鉴权在读配置之前：Profile 里含场景的治理策略与工具鉴权范围，\n未认证的调用方连「这个场景存在哪些来源」都不该知道。缺失 X-CEP-Principal\n由依赖直接 401，且不读任何配置。\n\nscope 不足的处置（沿用现有语义）：请求头一个能力域都没授予时返回\n403 PERMISSION_DENIED，与路由阶段 A0「连门都没进」的判断同源。有 scope\n但不覆盖全部来源时不在这里裁剪工具清单——Profile 是「配置编译产物」，\n它必须与调用方的授权状态无关，否则同一份配置在不同主体下会得到不同产物，\nETag 与缓存全部失效。逐条来源的授权裁剪发生在真正取数时（Provider 侧）。\n\n条件请求：ETag 由 spec_hash 派生（不是整个产物的摘要），配置内容未变化时\n返回 304 且不带响应体；compiled_at 每次不同，不参与 ETag。\n\n参数:\n    profile_name: 场景名，必须与 Spec 的 metadata.name 一致。\n    request: 当前请求，用于读取 If-None-Match。\n    state: 应用依赖。\n    principal: 已鉴权的主体引用。\n    scopes: 已鉴权的能力域 scope 列表。\n\n返回:\n    200 时是 Profile 产物的 JSON 表示；304 时为空响应体。\n\n异常:\n    ApiError: 已装载资产里没有该场景（404，PROFILE_NOT_FOUND）。\n    ApiError: 请求头未授予任何能力域（403，PERMISSION_DENIED）。\n    CEPError: 场景不可装载（未发布、口径无法解析），属于配置故障。",
+        "operationId": "get_profile_v1_profiles__profile_name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_name",
+            "required": true,
+            "schema": {
+              "title": "Profile Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少或无法解析 X-CEP-Principal）"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "权限不足：code=PERMISSION_DENIED（请求头未授予任何能力域，无法确定该下发哪些工具）"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "场景不存在：code=PROFILE_NOT_FOUND（已装载资产里没有该场景）"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          }
+        },
+        "security": [
+          {
+            "CepPrincipal": [],
+            "CepScopes": []
+          }
+        ],
+        "summary": "编译并下发场景 Profile（运行时自持执行）"
+      }
+    },
+    "/v1/providers/{provider_id}/read": {
+      "post": {
+        "description": "直连 Provider 取数：只做「按 purpose 取数」，不做任何 CEP 侧判断。\n\n这个端点为什么存在：改造前每轮取数都要经 /v1/tools/invoke 的「CEP 代理」\n语义（先解析场景、再路由、再取数）。运行时自持执行之后，场景与口径都由\nProfile 下发，取数这一步只需要复用 Provider 的连接与凭据，不需要 CEP 再\n参与决策。因此本端点刻意只做三件事：\n\n    1. 认身份：优先 Bearer 能力凭证，兼容 X-CEP-Principal 请求头；\n    2. 做数据级 ACL：scope 必须覆盖该用途所需能力域，凭证绑定的场景\n       必须显式声明这一路来源；\n    3. 调 Provider 取数并原样返回片段。\n\n明确不做的事：不做语义路由（没有 RouteDecision）、不做场景解析（没有\nResolution）、不做组装（没有 ContextBundle）。一旦这里开始「顺手」补\nprofile 或裁剪片段，运行时与 CEP 就重新耦合，本轮改造的意义随之消失。\n\n真实远程 Provider 落地后，运行时可改用注册声明里的 direct_endpoint\n直连（config/providers 下的 direct_endpoint 字段），本端点作为过渡期与\n本地夹具的统一入口保留。\n\n参数:\n    provider_id: 提供方标识，必须是已注册的来源。\n    payload: 取数请求体（用途、口径约束、任务原文）。\n    state: 应用依赖。\n    authorization: Authorization 请求头原文。\n    x_cep_principal: 过渡期的 X-CEP-Principal 请求头原文。\n    x_cep_scopes: 过渡期的 X-CEP-Scopes 请求头原文。\n\n返回:\n    ProviderReadResponse：片段列表与取数统计。\n\n异常:\n    CEPError: 两种身份形态都缺失或凭证不可用（401，AUTH_INVALID）。\n    ApiError: 提供方未注册（404，PROVIDER_NOT_FOUND）、用途反查不到工具\n        （400，TOOL_UNMAPPED）、scope 不足或场景未声明该来源\n        （403，PERMISSION_DENIED）。\n    ProviderError: 取数后端故障（由处理器映射为 500）。",
+        "operationId": "read_provider_v1_providers__provider_id__read_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "能力凭证，形如 Bearer 加空格加 token；优先于 X-CEP-Principal",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "能力凭证，形如 Bearer 加空格加 token；优先于 X-CEP-Principal",
+              "title": "Authorization"
+            }
+          },
+          {
+            "description": "主体引用（过渡期身份形态，便于 CLI 调试）",
+            "in": "header",
+            "name": "X-CEP-Principal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "主体引用（过渡期身份形态，便于 CLI 调试）",
+              "title": "X-Cep-Principal"
+            }
+          },
+          {
+            "description": "能力域列表，逗号分隔（过渡期身份形态）",
+            "in": "header",
+            "name": "X-CEP-Scopes",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "能力域列表，逗号分隔（过渡期身份形态）",
+              "title": "X-Cep-Scopes"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderReadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderReadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "接口用法问题：code=TOOL_UNMAPPED（用途或 Provider 映射缺失）"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少 Bearer 凭证与 X-CEP-Principal 请求头，或凭证验签失败、已过期）"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "权限不足：code=PERMISSION_DENIED（凭证或请求头未授予该用途所需的 scope，或凭证绑定的场景没有声明这一路来源）"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "提供方未注册：code=PROVIDER_NOT_FOUND"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          }
+        },
+        "summary": "按用途直读 Provider 取数（不做场景解析与组装）"
+      }
+    },
+    "/v1/tools/invoke": {
+      "post": {
+        "deprecated": true,
+        "description": "Agent 主模型按需调用只读工具时走的 HTTP 入口。\n\n这是能力供给模式的落地点：CEP 不预取业务数据塞进 Bundle，而是把工具名与\n口径约束下发给 Agent；Agent 决定要什么之后，经本接口再次鉴权并真正取数。\n因此这里的返回是「证据」而不是「上下文段」——每条片段自带 source_uri、\nversion、valid_from 与 taint，客户端的结论必须能指回这些出处。\n\n再次鉴权的两道：\n    1. 平台侧先确认请求头里有主体（get_principal 缺失即 401）；\n    2. granted_scopes 原样交给 Provider，由 Provider 按工具所需 scope 精确\n       匹配并自行过滤。过滤是「返回空片段 + filtered_out + 中文 warning」而\n       不是抛错，因为「空结果」是合法事实，是否阻断由调用方按 criticality\n       裁决，本层不替它决定。\n\n用途反查顺序：purpose 经工具目录 by_purpose 找到工具定义，再按\nconstraints.provider_id 或固定映射表得到 provider_id；任一步缺失都返回 400\nTOOL_UNMAPPED，并指出可用的映射，避免客户端拿一个不会成功的调用反复重试。\n\n参数:\n    payload: 工具调用请求体（任务、用途、口径约束、基准日期）。\n    state: 应用依赖。\n    principal: 已鉴权的主体引用。\n    scopes: 已鉴权的能力域 scope 列表。\n\n返回:\n    ToolInvokeResponse：片段列表与取数统计。\n\n异常:\n    ApiError: 用途反查不到工具或 Provider 映射（400，TOOL_UNMAPPED）。\n    CEPError: 主体缺失（401，AUTH_INVALID）。\n    ProviderError: 取数后端故障（由处理器映射为 500）。",
+        "operationId": "invoke_tool_v1_tools_invoke_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolInvokeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolInvokeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "接口用法问题：code=TOOL_UNMAPPED（用途或 Provider 映射缺失）"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "身份无效：code=AUTH_INVALID（缺少或无法解析 X-CEP-Principal）"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "权限不足：code=PERMISSION_DENIED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "资源不存在：code=MANIFEST_NOT_FOUND（账本里没有该标识）"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "冲突需用户裁决：code=SCENE_AMBIGUOUS（命中多个并列场景，客户端应弹选择框）或 METRIC_DEFINITION_CONFLICT（口径冲突）"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "语义不可处理或参数非法：code=SCENE_UNRESOLVED（零命中，需用户补场景）、UPSTREAM_CONTENT_TAINTED 或 INVALID_REQUEST（请求体不符合契约）"
+          },
+          "424": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "依赖条件不满足：code=CRITICAL_CONTEXT_MISSING（关键来源缺失）或 BUDGET_EXCEEDED（关键上下文装不进预算）"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "服务端故障：code=SPEC_VERSION_INVALID（该修配置）或 INTERNAL_ERROR（未分类故障，含账本读写失败）"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Runtime 契约不一致：code=RUNTIME_CONTRACT_MISMATCH"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider 不可用：code=PROVIDER_UNAVAILABLE"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider 超时：code=PROVIDER_TIMEOUT"
+          }
+        },
+        "security": [
+          {
+            "CepPrincipal": [],
+            "CepScopes": []
+          }
+        ],
+        "summary": "按用途调用只读工具取数（已废弃，改用 /v1/providers/{id}/read）"
+      }
+    }
+  }
+}

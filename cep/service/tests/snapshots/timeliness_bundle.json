@@ -1,0 +1,78 @@
+{
+  "budget_declared": {
+    "degrade_order": [
+      "optional_memory",
+      "important_case_summary"
+    ],
+    "max_input": 12000,
+    "output_reserve": 3000
+  },
+  "bundle_id": "bundle-snapshot",
+  "context": {
+    "on_demand": {
+      "enabled": true,
+      "mcp_profile": "read_only"
+    },
+    "stable": [
+      {
+        "content": "你是时效分析助手。回答必须带来源 URI；证据与假设必须分开；不得编造未在上下文中出现的事实。\n",
+        "section": "role_and_constraints",
+        "source": "prompt://cep/stable/role_and_constraints"
+      }
+    ],
+    "tools": [
+      {
+        "authz": {
+          "readonly": true,
+          "scope": "metric:read:sc"
+        },
+        "constraints": {
+          "definition_version": "v2.3",
+          "measure": "转运时效",
+          "require_source_uri": true,
+          "valid_from": "2026-11-01"
+        },
+        "description": "查询指标管理平台权威指标定义与数值",
+        "kind": "mcp",
+        "name": "query_metric"
+      },
+      {
+        "authz": {
+          "readonly": true,
+          "scope": "ontology:read:logistics"
+        },
+        "constraints": {},
+        "description": "查询业务实体与关系",
+        "kind": "mcp",
+        "name": "query_ontology"
+      },
+      {
+        "authz": {
+          "readonly": true,
+          "scope": "rag:read:kb"
+        },
+        "constraints": {
+          "max_results": 5,
+          "require_source_uri": true
+        },
+        "description": "检索 KM/RAG 的 SOP 与历史案例",
+        "kind": "mcp",
+        "name": "search_kb"
+      }
+    ],
+    "turn": [
+      {
+        "content": "本次任务为业务人员提出的时效分析请求，请基于可获得的权威口径与业务知识作答。\n",
+        "section": "task_context",
+        "source": "prompt://cep/stable/task_context"
+      }
+    ]
+  },
+  "degraded": [],
+  "manifest_id": "manifest-snapshot",
+  "profile_version": "1.0.0",
+  "warnings": [
+    "turn 仅含任务上下文；业务知识由 tools 按需取回",
+    "工具 query_metric 对应 2 条口径约束，constraints 仅承载首条 转运时效；其余（异常率）需由 Agent 在取数时按需确认"
+  ]
+}

@@ -1,0 +1,35 @@
+# 场景 Profile 元数据：描述一个业务场景的身份、归属与版本索引。
+#
+# Profile 与 Context Spec 是「一场景多版本」的关系：Profile 记录该场景被哪些
+# Agent 复用、当前有哪些版本可用、默认装载哪一个版本；真正的上下文定义在
+# 同目录的语义化版本文件里（例如 v1.0.0.yaml）。
+apiVersion: cep/v3
+kind: ContextProfile
+
+metadata:
+  # 场景名，与 Spec 的 metadata.name 保持一致，作为跨文件的稳定主键。
+  name: timeliness-analysis
+  # 归属方，用于评审与变更追责。
+  owner: 时效分析组
+  # 业务场景，一句话说明这份上下文资产服务于什么分析。
+  scene: 转运时效异常分析
+  # 场景说明，写明覆盖范围与边界。
+  description: 华南区域转运时效下降分析的上下文资产包
+  # 生命周期状态：draft 编辑评审中，published 可被装载，deprecated 仅供回放。
+  status: published
+
+# 多对多关系（V3.2 第 1.1.1 节）：同一份上下文资产被多个 Agent 复用，
+# 至少 3 个复用方，避免场景资产退化成单点专用配置。
+agents:
+  - timeliness_agent
+  - weekly_ops_report_agent
+  - timeliness_alert_agent
+
+# 版本索引：只增不删，废弃版本保留文件并改状态，保证历史 Manifest 可回放。
+versions:
+  - version: 1.0.0
+    status: published
+    file: v1.0.0.yaml
+
+# 默认装载版本：解析阶段未指定版本时使用，必须是 versions 中已发布的版本。
+default_version: 1.0.0

@@ -1,0 +1,43 @@
+# 度量目录：阶段 3 路由与阶段 5 组装使用的权威指标口径定义。
+#
+# 背景：路由需要确定性判断「用户在问哪个指标」，组装需要「该指标当前生效的
+# 权威口径」。二者都不能依赖模型猜测，因此把口径定义固化为配置即代码：
+#   - name：指标标准名，同时是口径的唯一主键；
+#   - aliases：业务口语中的同义说法，用于任务文本的确定性子串命中；
+#   - versions：口径的版本序列，每个版本带状态与生效窗口。
+#
+# 权威口径唯一性约束（强校验）：一个 measure 最多只能有一个 status 为 active
+# 的版本。若出现两个 active 版本，同一指标同时存在两套「当前口径」，
+# 组装阶段无法确定性裁决，必须报错而不是任选其一。
+apiVersion: cep/v3
+kind: MeasureCatalog
+
+measures:
+  - name: 转运时效
+    # 别名只做子串命中，越长越优先，避免「时效」这类短词抢先命中。
+    aliases: [时效, 转运时效, 全程时效]
+    definition: 从发件到签收的全链路时长（含各节点等待时间），统计粒度=票
+    versions:
+      # 当前生效版本：valid_to 为空表示长期有效。
+      - version: v2.3
+        status: active
+        valid_from: 2026-11-01
+        valid_to: null
+        authority: authoritative
+      # 被替代版本：保留定义与生效窗口，用于历史时段回放与口径对比，
+      # 不参与当前口径裁决。
+      - version: v2.2
+        status: superseded
+        valid_from: 2026-05-01
+        valid_to: 2026-10-31
+        authority: authoritative
+
+  - name: 异常率
+    aliases: [异常率, 滞留率]
+    definition: 统计周期内发生异常滞留的票量占比，统计粒度=票
+    versions:
+      - version: v3.1
+        status: active
+        valid_from: 2026-09-01
+        valid_to: null
+        authority: authoritative

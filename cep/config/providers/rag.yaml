@@ -1,0 +1,60 @@
+# Provider 注册表：知识库（RAG）。
+#
+# 知识库提供历史案例、SOP 与文档类材料，属于 official 级来源：
+# 可以支撑分析，但不得替代权威源（指标定义、业务语义）的口径。
+provider_id: rag
+
+# 提供方类型：rag 表示检索增强类提供方，按相关性返回片段。
+type: rag
+
+# 端点引用：只写环境变量名，运行时解析，配置文件本身不含任何密钥。
+endpoint_ref: env:RAG_ENDPOINT
+
+# 直连端点：Runtime 直连本 Provider 取数时使用的完整 URL，由场景 Profile 下发。
+# 留空表示该 Provider 不支持直连，运行时回落到经 CEP 代理（/v1/tools/invoke）取数。
+# 必须是带协议与主机名的完整 URL：CEP 不会替它补协议或主机名，写成相对路径或
+# 其它协议会在注册声明校验阶段被拒绝。端口取 CEP 服务默认端口 8010。
+direct_endpoint: http://127.0.0.1:8010/v1/providers/rag/read
+
+# 直连鉴权方式：token 表示直连时需带 CEP 签发的 capability token，none 表示不校验。
+# 本字段可省略，省略时按 token 处理。
+auth_mode: token
+
+# 接入通道：Provider 也是以 MCP server 的形式提供访问能力的，由 Agent 运行时用
+# 宿主原生 MCP 客户端直接挂载，CEP 只下发「怎么接」，不代取数据。
+# 取值 mcp、skill、cli、http；缺省 http 表示只能经 /v1/providers/{id}/read 取数。
+# 【演示期简化】metric_platform、ontology、rag 三个平台类 Provider 目前都指向
+# 仓库内同一个 mcp-server（mcp-server/src/server.js）。真实环境里三个平台各有
+# 自己的 MCP server，这里只是为了在单仓库内跑通接入链路，不是最终形态。
+# 路径一律相对 cep 目录书写，由运行时按自己的安装位置推导成绝对路径，禁止写死机器上的绝对路径。
+channel: mcp
+channel_config:
+  transport: stdio
+  command: node
+  args:
+    - mcp-server/src/server.js
+
+# 归属团队，用于故障定责与变更通知。
+owner: KM/RAG 团队
+
+# 提供方接口版本，参与 Manifest 溯源与口径冲突裁决。
+version: v1.0
+
+# 权威性：official 表示官方文档与制度类来源，低于 authoritative。
+authority: official
+
+# 敏感度：internal 表示仅限内部使用，沿血缘向下游继承。
+sensitivity: internal
+
+# 权限模式：由提供方在服务端完成鉴权与文档级过滤，平台侧不做二次裁剪。
+acl_mode: provider_side
+
+# 健康检查与重试：检索链路较长，超时放宽到 4000 毫秒，重试 1 次。
+health:
+  timeout_ms: 4000
+  retries: 1
+
+# 返回契约：统一返回 Fragment，出处字段用于审计与冲突裁决。
+contract:
+  returns: Fragment
+  provenance_fields: [source_uri, doc_version, effective_at]

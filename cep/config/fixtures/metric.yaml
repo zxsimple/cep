@@ -1,0 +1,30 @@
+# Provider 数据夹具：指标平台。
+#
+# MVP 阶段不接真实后端，用脱敏快照代替真实接口，做到「配置即代码」。
+# 同一指标刻意保留多个口径版本：只有多版本并存，才能验证「按 on_date 锁定
+# 生效版本」这一关键行为（08 文档阶段 3 的 A3），否则版本过滤写了也测不出来。
+apiVersion: cep/v3
+kind: ProviderFixture
+provider_id: metric_platform
+entries:
+  - measure: 转运时效
+    version: v2.3
+    valid_from: 2026-11-01
+    valid_to: null
+    content: 转运时效：从发件到签收的全链路时长（含各节点等待时间），统计粒度=票，口径版本 v2.3，自 2026-11-01 生效
+    source_uri: metric://sf/timeliness/transfer@v2.3
+    sensitivity: internal
+  - measure: 转运时效
+    version: v2.2
+    valid_from: 2026-05-01
+    valid_to: 2026-10-31
+    content: 转运时效：从发件到签收的全链路时长（不含干线等待时间），统计粒度=票，口径版本 v2.2
+    source_uri: metric://sf/timeliness/transfer@v2.2
+    sensitivity: internal
+  - measure: 异常率
+    version: v3.1
+    valid_from: 2026-09-01
+    valid_to: null
+    content: 异常率：统计周期内发生异常滞留的票量占比，统计粒度=票，口径版本 v3.1
+    source_uri: metric://sf/timeliness/abnormal-rate@v3.1
+    sensitivity: internal

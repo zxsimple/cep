@@ -1,0 +1,26 @@
+{
+  "name": "@cep/cep-mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CEP 的 MCP 通道：把指标口径、业务语义、知识库检索三类能力暴露为 MCP 工具（JSON-RPC 2.0 over stdio，零依赖）",
+  "keywords": [
+    "cep",
+    "mcp",
+    "context-engineering",
+    "stdio"
+  ],
+  "license": "UNLICENSED",
+  "bin": {
+    "cep-mcp-server": "./src/server.js"
+  },
+  "main": "./src/server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node ./src/server.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {}
+}
