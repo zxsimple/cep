@@ -10,7 +10,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -24,6 +24,9 @@ import {
 import { buildMountPlan, buildPermissionOptions } from '../src/mcp-mount.js'
 import { buildSystemPrompt, composeSystemPrompt } from '../src/system-prompt.js'
 import { CODE_ROOT } from '../src/paths.js'
+// 纯通用行为（接入计划与提示词拼装）现在由 SDK 承担，这里直接引用它做对照：
+// 「宿主拿到的那一份」必须与「SDK 拼出来的那一份」逐字节相同。
+import { buildMountPlan as buildSdkMountPlan } from '../../sdk-ts/src/index.js'
 
 /** 造一个临时目录，测试结束后删除。 */
 function makeTempDir() {
@@ -296,6 +299,9 @@ test('用例 6：非 mcp 通道的工具不产生 mcpServers 条目', () => {
   assert.equal(plan.skills.length, 1)
   assert.equal(plan.skills[0].name, 'cep-timeliness-analysis')
   assert.ok(plan.skills[0].path.startsWith('/'), 'Skill 路径必须就地解析成绝对路径')
+  // DECISIONS D1：正文必须在挂载期被读出来，否则「挂了技能但不给内容」等于没有。
+  assert.ok(plan.skills[0].body.length > 0, 'Skill 正文必须被读出，实际为空')
+  assert.ok(!plan.skills[0].body.startsWith('---'), 'frontmatter 不是正文，必须被剥离')
   assert.equal(plan.cli.length, 1)
   assert.equal(plan.debug.length, 1, 'http 通道登记为调试通道但不挂载')
   assert.equal(plan.allowedTools.length, 1, '白名单里不应出现非 mcp 通道的工具')
@@ -471,6 +477,12 @@ test('用例 26：Provider 维度的 Skill 通道必须被解析并校验存在�
     plan.warnings.some((line) => line.includes('Skill 文件不存在')),
     '路径不存在时必须告警，实际告警：' + JSON.stringify(plan.warnings)
   )
+  // 缺文件时不得注入空段：一个空标题会让模型以为「内容本来该有却丢了」。
+  assert.equal(skill.body, '', '缺文件时正文为空，不得编造')
+  assert.ok(
+    !plan.systemPrompt.includes('## 技能：demo-skill'),
+    '缺文件时不得留下空标题，实际：' + plan.systemPrompt
+  )
 })
 
 test('用例 27：cli 通道的工具必须显式告警不可见，不得静默跳过', () => {
@@ -490,5 +502,120 @@ test('用例 27：cli 通道的工具必须显式告警不可见，不得静默�
   assert.ok(
     plan.warnings.some((line) => line.includes('query_legacy') && line.includes('cli')),
     'cli 通道必须告警说明它不可见，实际告警：' + JSON.stringify(plan.warnings)
+  )
+})
+
+test('用例 28：Skill 正文（D1）必须注入 systemPrompt，且顺序在工具段之后', () => {
+  const temp = makeTempDir()
+  try {
+    const skillPath = join(temp.dir, 'SKILL.md')
+    writeFileSync(
+      skillPath,
+      [
+        '---',
+        'name: temp-skill',
+        'description: 测试用技能',
+        '---',
+        '',
+        '# 时效分析纪律',
+        '',
+        '每条结论都必须带 source_uri。'
+      ].join('\n'),
+      'utf8'
+    )
+    const profile = makeProfile({
+      tools: [],
+      providers: [
+        {
+          provider_id: 'openviking',
+          channel: 'skill',
+          channel_config: { name: 'temp-skill', path: skillPath },
+          purposes: ['relevant_memory']
+        }
+      ]
+    })
+
+    const plan = buildMountPlan(profile)
+    assert.equal(plan.skills.length, 1)
+    assert.ok(
+      plan.skills[0].body.includes('每条结论都必须带 source_uri'),
+      '正文必须被读出，实际：' + plan.skills[0].body
+    )
+    assert.ok(
+      !plan.skills[0].body.includes('description: 测试用技能'),
+      'frontmatter 必须被剥离，不得进正文'
+    )
+    assert.ok(
+      plan.systemPrompt.includes('## 技能：temp-skill'),
+      '注入必须先有段标题，实际：' + plan.systemPrompt
+    )
+    assert.ok(
+      plan.systemPrompt.includes('每条结论都必须带 source_uri'),
+      'Skill 正文必须出现在 systemPrompt 里（Claude 侧此前从来没有）'
+    )
+    assert.ok(
+      !plan.systemPrompt.includes('description: 测试用技能'),
+      'systemPrompt 里不得出现 frontmatter'
+    )
+    // 段序：稳定段 → 工具段 → Skill 段。
+    const stableAt = plan.systemPrompt.indexOf('role_and_constraints')
+    const toolsAt = plan.systemPrompt.indexOf('## 可用工具与口径')
+    const skillAt = plan.systemPrompt.indexOf('## 技能：temp-skill')
+    assert.ok(stableAt >= 0 && toolsAt > stableAt && skillAt > toolsAt, '段序必须稳定')
+    // 宿主下发的就是这一份，不二次拼装。
+    assert.equal(composeSystemPrompt(profile, plan), plan.systemPrompt)
+  } finally {
+    temp.cleanup()
+  }
+})
+
+test('用例 29：声明性键（D2）不得作为工具入参发出，工具段由 SDK 拼装', async () => {
+  const profile = makeProfile({
+    tools: [
+      mcpTool('query_metric', {
+        provider_id: 'metric_platform',
+        constraints: {
+          measure: '转运时效',
+          definition_version: 'v2.3',
+          valid_from: '2026-11-01',
+          require_source_uri: true,
+          measures: [{ measure: '转运时效', definition_version: 'v2.3', valid_from: '2026-11-01' }]
+        }
+      })
+    ]
+  })
+  const plan = buildMountPlan(profile)
+  const sdkPlan = buildSdkMountPlan(profile, {
+    pathRoots: { cep: CODE_ROOT },
+    nodeExecutable: process.execPath,
+    providerEnv: {},
+    hostSupportsCli: false
+  })
+  // 工具段（含三类键的处理）必须逐字节来自 SDK 的 prompt-builder，宿主不自行拼。
+  assert.equal(plan.systemPrompt, sdkPlan.systemPrompt, '工具段必须逐字节等于 SDK 的产物')
+
+  const permission = buildPermissionOptions(plan)
+  const decision = await permission.canUseTool('mcp__metric_platform__query_metric', {
+    measure: '转运时效',
+    definition_version: 'v2.3',
+    valid_from: '2026-11-01',
+    require_source_uri: true,
+    measures: [{ measure: '转运时效' }],
+    query: '转运时效为什么下降'
+  })
+  assert.equal(decision.behavior, 'allow')
+  assert.deepEqual(
+    decision.updatedInput,
+    {
+      measure: '转运时效',
+      definition_version: 'v2.3',
+      query: '转运时效为什么下降'
+    },
+    '声明性键必须被剔除，工具入参必须原样保留'
+  )
+  assert.deepEqual(
+    permission.decisions[0].dropped,
+    ['measures', 'require_source_uri', 'valid_from'],
+    '被剔除的键必须留痕且按字典序'
   )
 })

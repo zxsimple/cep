@@ -29,11 +29,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 
+// 模块已下沉：profile.js 现在是「校验、文案、新鲜度」的门面，
+// 网络与缓存由 sdk-ts 的 fetchProfile 负责，断言保持原样（见文件头的覆盖清单）。
 import {
   ProfileSchemaError,
   ProfileUnavailableError,
   createProfileClient
-} from '../src/profile-client.js'
+} from '../src/profile.js'
 
 /** 每个用例独立一份临时 home，避免用例之间通过磁盘缓存互相影响。 */
 let tempHome = null
@@ -206,7 +208,9 @@ test('200 时同时写内存与磁盘缓存，缓存文件带 etag 与缓存时�
   const cached = JSON.parse(readFileSync(cachePath, 'utf8'))
   assert.equal(cached.schema, 'cep-profile-cache/v1')
   assert.equal(cached.etag, '"sha256:deadbeef"')
-  assert.ok(typeof cached.fetched_at === 'string' && cached.fetched_at.endsWith('+08:00'), '缓存时刻必须带时区')
+  // 缓存文件的字段与时刻格式由 SDK 定义（键名 fetchedAt，ISO 8601 UTC）：
+  // 这里断言的是「时刻可被解析、可用来判新鲜度」，而不是某一种时区写法。
+  assert.ok(typeof cached.fetchedAt === 'string' && Number.isFinite(Date.parse(cached.fetchedAt)), '缓存时刻必须是可解析的 ISO 时间')
   assert.equal(cached.profile.profile_name, 'timeliness-analysis')
 })
 

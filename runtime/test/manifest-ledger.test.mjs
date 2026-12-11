@@ -33,15 +33,17 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 
 import { createJsonTransport } from '../src/cep-client.js'
+// 记录构造、摘要、时间戳格式、落盘与重试全部改成直接测 SDK：
+// 这些行为现在由 sdk-ts 负责，测门面只会测到「有没有把参数透传下去」。
+// 留在本地的只有标识生成（ULID 单调状态）与回传通道接线。
 import {
   OUTCOMES,
-  buildManifestRecord,
+  buildLedgerRecord,
   contentDigest,
-  createManifestLedger,
-  newUlid,
-  nowIsoShanghai,
-  postManifestBatch
-} from '../src/manifest-ledger.js'
+  postLedgerBatch,
+  shanghaiIso
+} from '../../sdk-ts/src/index.js'
+import { createManifestLedger, newUlid } from '../src/ledger.js'
 
 /** 固定时刻：2026-12-08T14:00:00+08:00，避免用例结果随运行时间漂移。 */
 const FIXED_MS = Date.parse('2026-12-08T14:00:00+08:00')
@@ -265,18 +267,25 @@ test('本地账本按记录自身日期分目录，字段与线上 schema 一致
 
 test('摘要覆盖除 hash 与 ts 之外的全部字段', () => {
   const base = recordInput({ manifestId: 'manifest_FIXED1', bundleId: 'bundle_FIXED1' })
-  const first = buildManifestRecord(base)
+  const first = buildLedgerRecord(base)
 
   // 改一个业务字段，摘要必须变。
-  const changed = buildManifestRecord({ ...base, scene: 'complaint-analysis' })
+  const changed = buildLedgerRecord({ ...base, scene: 'complaint-analysis' })
   assert.notEqual(changed.hash, first.hash, '业务字段变化必须改变摘要')
 
-  // 只改 hash 与 ts，摘要不变：这两项本来就被排除。
-  const rehashed = { ...first, ts: '2026-12-09T00:00:00.000000+08:00', hash: 'sha256:whatever' }
-  assert.equal(contentDigest(rehashed), first.hash, 'ts 与 hash 不参与摘要')
+  // 只改落盘时刻，摘要不变：ts 是落盘时刻，算进去会让同一份内容在不同时刻得到不同摘要。
+  const later = buildLedgerRecord({ ...base, nowMs: FIXED_MS + 3600 * 1000 })
+  assert.notEqual(later.ts, first.ts, '两次记录的时间戳必须不同')
+  assert.equal(later.hash, first.hash, 'ts 不参与摘要')
 
   // 同一份内容重复计算必须是同一个摘要（可复现）。
-  assert.equal(contentDigest({ ...first }), first.hash)
+  assert.equal(buildLedgerRecord(base).hash, first.hash)
+  // 摘要的覆盖范围必须「恰好」是除 hash 与 ts 之外的全部字段：
+  // 自己按同一条规则重算，必须逐字节得到记录上的 hash。
+  const rest = { ...first }
+  delete rest.hash
+  delete rest.ts
+  assert.equal(contentDigest(rest), first.hash, '摘要覆盖范围必须恰为除 hash 与 ts 之外的全部字段')
 })
 
 test('批量上报按 manifest_id 幂等：同一批两次，第二次全跳过', async () => {
@@ -284,18 +293,31 @@ test('批量上报按 manifest_id 幂等：同一批两次，第二次全跳过'
   stub.requests.length = 0
   const transport = createJsonTransport({ baseUrl: stub.baseUrl, timeoutMs: 3000, fetchImpl: flakyFetch })
   const records = [
-    buildManifestRecord(recordInput({ manifestId: 'manifest_BATCH1', bundleId: 'bundle_BATCH1' })),
-    buildManifestRecord(recordInput({ manifestId: 'manifest_BATCH2', bundleId: 'bundle_BATCH2' }))
+    buildLedgerRecord(recordInput({ manifestId: 'manifest_BATCH1', bundleId: 'bundle_BATCH1' })),
+    buildLedgerRecord(recordInput({ manifestId: 'manifest_BATCH2', bundleId: 'bundle_BATCH2' }))
   ]
 
-  const first = await postManifestBatch(transport, 'sub:u-cep-runtime@sf', records)
+  // 回传走 SDK 的 postLedgerBatch：适配器提供的上传函数只负责「发一次 HTTP」，
+  // 条数统计与幂等判定由 SDK 做，标识清单由服务端回包取回。
+  const upload = async (batch, principal) => {
+    const response = await transport.request('POST', '/v1/manifests/batch', {
+      headers: { 'X-CEP-Principal': principal },
+      body: { records: batch }
+    })
+    return response.payload === undefined ? {} : response.payload
+  }
+  const first = await postLedgerBatch(upload, 'sub:u-cep-runtime@sf', records)
   assert.equal(first.appended, 2)
   assert.equal(first.skipped, 0)
 
-  const second = await postManifestBatch(transport, 'sub:u-cep-runtime@sf', records)
+  const second = await postLedgerBatch(upload, 'sub:u-cep-runtime@sf', records)
   assert.equal(second.appended, 0, '第二次不得再追加')
   assert.equal(second.skipped, 2, '第二次必须全部计入幂等跳过')
-  assert.deepEqual(second.skippedIds.sort(), ['manifest_BATCH1', 'manifest_BATCH2'])
+  assert.deepEqual(
+    JSON.parse(stub.requests[1].body).records.map((item) => item.manifest_id).sort(),
+    ['manifest_BATCH1', 'manifest_BATCH2'],
+    '同一条记录必须按原标识重发（幂等靠它，换号就等于写了两份）'
+  )
   assert.equal(stub.requests.length, 2, '两次上报各一次往返')
   assert.equal(stub.requests[0].headers['x-cep-principal'], 'sub:u-cep-runtime@sf', '回写必须带主体')
 })
@@ -394,7 +416,7 @@ test('ULID 为 26 位 Crockford Base32，同毫秒内严格递增', () => {
 
 test('非 success 记录必须带 error，否则拒绝构造', () => {
   assert.throws(
-    () => buildManifestRecord(recordInput({ outcome: 'blocked', error: null })),
+    () => buildLedgerRecord(recordInput({ outcome: 'blocked', error: null })),
     (error) => {
       assert.equal(error.name, 'TypeError')
       assert.ok(error.message.includes('error'))
@@ -402,7 +424,7 @@ test('非 success 记录必须带 error，否则拒绝构造', () => {
     }
   )
 
-  const blocked = buildManifestRecord(
+  const blocked = buildLedgerRecord(
     recordInput({ outcome: 'blocked', error: { code: 'SCENE_PROFILE_UNAVAILABLE', message: '本地无该场景缓存' } })
   )
   assert.equal(blocked.outcome, 'blocked')
@@ -410,10 +432,19 @@ test('非 success 记录必须带 error，否则拒绝构造', () => {
   assert.ok(OUTCOMES.includes(blocked.outcome))
 })
 
-test('nowIsoShanghai 精确到微秒并固定 +08:00 偏移', () => {
-  const text = nowIsoShanghai(FIXED_MS)
-  assert.equal(text, '2026-12-08T14:00:00.000000+08:00')
-  assert.match(text, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+08:00$/)
+test('账本 ts 精确到微秒并固定 +08:00 偏移（D6）', () => {
+  // D6 裁决：精度以微秒为准。SDK 的口径是「毫秒为零时不写小数部分」——
+  // 同一时刻只有一种字符串写法，按 ts 排序才稳定。因此两个分支都要验：
+  const whole = shanghaiIso(FIXED_MS)
+  assert.equal(whole, '2026-12-08T14:00:00+08:00', '毫秒为零时不写 .000000')
+  assert.match(whole, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/)
+
+  const fractional = shanghaiIso(FIXED_MS + 123)
+  assert.equal(fractional, '2026-12-08T14:00:00.123000+08:00', '非零毫秒必须补齐六位微秒')
+  assert.match(fractional, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+08:00$/)
+
+  const record = buildLedgerRecord(recordInput({ nowMs: FIXED_MS + 123 }))
+  assert.equal(record.ts, fractional, '记录里的 ts 必须逐字节等于同口径渲染结果')
 })
 
 test('账本目录按日期分桶，不同日期落到不同目录', () => {

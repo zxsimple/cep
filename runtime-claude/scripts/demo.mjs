@@ -110,6 +110,24 @@ async function main() {
   console.log('前 200 字：')
   console.log(prompt.slice(0, 200))
   console.log('...')
+  // DECISIONS D1 的可核对证据：Skill 正文是不是真的进了提示词。
+  // 这一项在改造前恒为「没有」——那时候只校验文件存在，正文从不进 prompt。
+  if (state.plan.skills.length > 0) {
+    console.log('Skill 正文注入（D1）：')
+    for (const skill of state.plan.skills) {
+      const body = typeof skill.body === 'string' ? skill.body : ''
+      const injected = body !== '' && prompt.includes(body)
+      console.log('  - ' + skill.name + '：正文 ' + String(body.length) + ' 字' +
+        '，已进入 systemPrompt=' + String(injected) +
+        '，含 frontmatter=' + String(body.startsWith('---')))
+    }
+  } else {
+    console.log('Skill 正文注入（D1）：本场景没有 Skill 通道的 Provider')
+  }
+  const toolSectionAt = prompt.indexOf('## 可用工具与口径')
+  console.log('工具段（由 SDK 的 prompt-builder 生成）起始偏移=' + String(toolSectionAt) +
+    '，段内是否出现「原样带上」这类把声明性约束当入参的措辞=' +
+    String(prompt.includes('原样带上')))
 
   // ---- 阶段 3：生成 mcpServers 配置 ----
   banner(3, '生成 mcpServers 配置（按接入端点聚合）')
@@ -135,6 +153,22 @@ async function main() {
     }
   }
   console.log('按 Provider 聚合的 mcpServers 条目数=' + String(Object.keys(state.plan.servers).length))
+  // DECISIONS D2 的可核对证据：回调里剔除声明性键，只把真正的工具入参放行。
+  // 改造前这一层不存在，valid_from / measures / require_source_uri 会被原样发给
+  // additionalProperties:false 的服务端，每次调用都被判「参数不合法」。
+  if (state.plan.allowedTools.length > 0) {
+    const probeTool = state.plan.allowedTools[0]
+    const probe = await state.permission.canUseTool(probeTool, {
+      measure: '转运时效',
+      definition_version: 'v2.3',
+      valid_from: '2026-11-01',
+      require_source_uri: true,
+      measures: [{ measure: '转运时效', definition_version: 'v2.3', valid_from: '2026-11-01' }]
+    })
+    console.log('声明性键过滤探针（D2）：工具=' + probeTool +
+      '，放行行为=' + String(probe.behavior) +
+      '，实际发出入参=' + JSON.stringify(probe.updatedInput))
+  }
   if (state.missing.length > 0) {
     console.log('接入资产缺失=' + String(state.missing.length) + ' 项')
   }

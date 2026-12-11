@@ -1079,6 +1079,48 @@
         "cliTools": [],
         "debugEndpoint": "/v1/providers/metric_platform/read"
       }
+    },
+    {
+      "id": "mcp-http-carries-headers",
+      "description": "MCP http 端点的 headers 必须原样带进接入计划。不带的话，带鉴权的 MCP 端点会连不上，而错误发生在连接时、离配置很远，看不出是计划把 headers 丢了。非字符串值的键丢弃：数字或对象塞进请求头只会在发送时炸。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "remote_metric",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "http",
+                "url": "https://mcp.example.com/v1",
+                "headers": {
+                  "Authorization": "Bearer t-1",
+                  "X-Tenant": "sc",
+                  "X-Retry": 3,
+                  "X-Null": null
+                }
+              },
+              "description": "远程指标",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {}
+      },
+      "expect": {
+        "mcpServers": {
+          "remote_metric": {
+            "transport": "http",
+            "url": "https://mcp.example.com/v1",
+            "headers": {
+              "Authorization": "Bearer t-1",
+              "X-Tenant": "sc"
+            }
+          }
+        }
+      }
     }
   ]
 }

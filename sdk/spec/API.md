@@ -112,6 +112,7 @@
   | allowlist | buildAllowlist | `buildAllowlist(input.plan)` |
   | strip-declarative | stripDeclarativeKeys | `stripDeclarativeKeys(input.constraints)` |
   | ledger-record | buildLedgerRecord | `buildLedgerRecord(input)` |
+  | profile-validation | validateProfile | `validateProfile(input.profile, input.scene)`，成功返回 `{ok:true}` |
 
   为什么要显式声明而不是按 group 名推断：group 是「用例主题」，target 是「被测函数」，两者将来会分叉（例如新增一组测 `loadSkillBodies` 的用例，主题可能仍归在 prompt-assembly 下）。靠名字推断的 harness 会在那天静默跑错函数，而错跑出来的结果往往还是「通过」的——比直接报错难查得多。
 
@@ -149,7 +150,7 @@
 
 因此**所有实现的 harness 必须硬性拒绝空 expect**（退出码 2，指出是哪条用例），而不是跳过或放行。当前 `sdk-ts/scripts/run-cases.mjs` 已实现，`sdk-py` 必须同样实现。
 
-已加实测反证：临时注入一条 `expect: {}` 的用例，harness 报「空 expect 在子集比对下永远通过」并以退出码 2 退出；移除后回到 85 条全过、退出码 0。
+已加实测反证：临时注入一条 `expect: {}` 的用例，harness 报「空 expect 在子集比对下永远通过」并以退出码 2 退出；移除后回到 91 条全过、退出码 0。
 
 ## 3. 七个核心函数
 
@@ -483,15 +484,16 @@
       API.md                   本文档
       cases/
         prompt-assembly.json       15 条
-        channel-dispatch.json      22 条
+        channel-dispatch.json      23 条
         server-aggregation.json     9 条
         argument-merge.json        10 条
         argument-filter.json       10 条
         strip-declarative.json      3 条
         allowlist.json              7 条
         ledger-record.json          9 条
+        profile-validation.json     5 条
 
-合计 8 组、85 条用例。
+合计 9 组、91 条用例。
 
 ### 4.1 边界覆盖（每一条都是踩过的坑）
 

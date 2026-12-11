@@ -1,30 +1,23 @@
 /**
- * CEP 参考 Agent Runtime 的 CEP HTTP 客户端（cep-client）。
+ * CEP HTTP 客户端（cep-client）：Runtime 侧访问 CEP 服务的唯一网络出口。
  *
- * 本模块是 Runtime 侧访问 CEP 服务的唯一网络出口：零依赖、纯 ESM、只依赖全局
- * fetch 与全局 AbortSignal。每条接口只做三件事——拼请求、校验错误体形态、把响应
- * 的顶层 snake_case 键翻译成 camelCase。任何业务判断都不在这里做：场景该不该
- * 澄清、结果该不该降级，都由 CEP 侧的 ErrorSpec 与 Bundle 决定。
+ * 零依赖、纯 ESM，只依赖全局 fetch 与 AbortSignal。每条接口只做三件事——拼请求、校验
+ * 错误体形态、把响应顶层的 snake_case 键翻成 camelCase。任何业务判断都不在这里做：
+ * 场景该不该澄清、结果该不该降级，都由 CEP 侧的 ErrorSpec 与 Bundle 决定。
  *
  * 【为什么必须把「不可达」与「业务错误」分成两个异常类型】
- * 这两类失败对 Runtime 的处置方式完全相反：
+ * 这两类失败对调用方的处置完全相反：
+ * 1. 业务错误（CepApiError）是 CEP 明确给出的一条结论。SCENE_AMBIGUOUS 要回问用户，
+ * SPEC_VERSION_INVALID 要人去修配置，UPSTREAM_CONTENT_TAINTED 要求丢弃来源里的
+ * 指令。这些必须原样向上暴露——一旦被吞掉或改写成「降级继续」，Agent 就会在没有
+ * 场景、没有关键来源的情况下继续推理，产出一份看起来正常、实际不可审计的结论。
+ * 2. 不可达（CepUnavailableError）是「这次没问出答案」。连接被拒、DNS 失败、超时都属
+ * 这一类，CEP 没有给出任何业务结论，因此可以按平台策略走无上下文兜底。
+ * 若把不可达抛成业务错误，调用方会去查一个不存在的错误码；若把业务错误抛成不可达，
+ * 调用方会重试、降级、然后带着错误的前提继续分析。两个方向都会污染审计链。
  *
- *   1. 业务错误（CepApiError）是 CEP 明确给出的一条结论。SCENE_AMBIGUOUS 要弹
- *      选择框，SPEC_VERSION_INVALID 要人去修配置，UPSTREAM_CONTENT_TAINTED 要求
- *      丢弃来源里的指令。这些必须原样向上暴露——一旦被吞掉或改写成「降级继续」，
- *      Agent 就会在没有场景、没有关键来源的情况下继续推理，产出一份看起来正常、
- *      实际不可审计的结论。这是 Fail Closed 红线。
- *
- *   2. 不可达（CepUnavailableError）是「这次没问出答案」。连接被拒、DNS 失败、
- *      超时都属于这一类，CEP 没有给出任何业务结论。对 Runtime 来说这是一个降级
- *      信号：可以按平台策略走无上下文兜底，并明确标注本次注入缺失。
- *
- * 因此两者的区分不是风格问题：若把不可达抛成 CepApiError，调用方会去查一个
- * 不存在的错误码；若把业务错误抛成 CepUnavailableError，调用方会重试、降级、
- * 然后带着错误的前提继续分析。两个方向都会污染审计链。
- *
- * 约定：注释与错误信息使用中文（全角标点），标识符使用英文。本文件不使用反引号
- * 与模板字符串，避免在 JSON / YAML 里嵌入时产生转义歧义。
+ * 约定：注释与错误信息使用中文（全角标点），标识符使用英文。本文件不使用反引号与
+ * 模板字符串，避免在 JSON / YAML 里嵌入时产生转义歧义。
  */
 
 /** 未分类或无法解析的错误体统一使用的码。 */
@@ -36,18 +29,17 @@ const ACTION_UNKNOWN = 'unknown'
 /**
  * CEP 十二个统一错误码到处置动作的映射。
  *
- * 这张表是 D2 契约在 Runtime 侧的落点：调用方只需要看 code 就能决定下一步动作，
- * 不必解析中文 message。十二个码一个不多一个不少，与 cep.core.errors.CEPErrorCode
- * 严格对齐；新增错误码时两边必须同步，否则调用方会拿到 unknown 而去猜。
+ * 这张表是调用方唯一需要的「下一步做什么」：只看 code 就能决定动作，不必解析中文
+ * message。十二个码一个不多一个不少，与 cep.core.errors.CEPErrorCode 严格对齐；新增
+ * 错误码时两边必须同步，否则调用方会拿到 unknown 而去猜。
  *
- * 处置动作的语义边界（相邻两个码容易被混为一谈，这里写明）：
- *   - SCENE_AMBIGUOUS 与 SCENE_UNRESOLVED 都是 clarify_scene：前者要用户在多个
- *     并列候选里选一个，后者要用户补一个场景名，动作是同一个——回问用户；
- *   - SPEC_VERSION_INVALID 是 fix_config：问题在服务端的配置资产，重试无意义；
- *     而 RUNTIME_CONTRACT_MISMATCH 是 fix_runtime：问题在 Runtime 自己这一侧，
- *     该改 Runtime 而不是改配置；
- *   - CRITICAL_CONTEXT_MISSING 是 supply_source：缺的是一份关键来源，要人把
- *     来源补上来；BUDGET_EXCEEDED 是 adjust_budget：来源在，但装不进预算。
+ * 相邻两个码容易被混为一谈，这里写明边界：
+ * - SCENE_AMBIGUOUS 与 SCENE_UNRESOLVED 的动作都是回问用户，但前者要在多个并列候选里
+ * 选一个，后者要用户补一个场景名；
+ * - SPEC_VERSION_INVALID 是 fix_config（问题在服务端配置资产，重试无意义），
+ * RUNTIME_CONTRACT_MISMATCH 是 fix_runtime（问题在运行时这一侧）；
+ * - CRITICAL_CONTEXT_MISSING 是 supply_source（缺的是一份关键来源），
+ * BUDGET_EXCEEDED 是 adjust_budget（来源在，但装不进预算）。
  */
 const SUGGESTED_ACTIONS = Object.freeze({
   AUTH_INVALID: 'reauthenticate',
@@ -65,28 +57,12 @@ const SUGGESTED_ACTIONS = Object.freeze({
 })
 
 /**
- * CEP 返回的业务错误。
+ * CEP 返回的业务错误：CEP 已经给出结论的唯一形态。
  *
- * 这是「CEP 已经给出结论」的唯一形态：响应体是标准错误体（含 error 对象），
- * 或响应体形态不符合契约（UNPARSEABLE_ERROR）。字段名沿用 CEP 的语义，只把
- * allow_continue 与 request_id 转成 camelCase，便于在 JS 侧直接读取。
- *
- * 属性:
- *   code: CEP 错误码，例如 SCENE_AMBIGUOUS；错误体无法解析时为 UNPARSEABLE_ERROR。
- *   status: HTTP 状态码；由本地构造（不经网络）时为 null。
- *   retryable: 是否可在不改变外部条件的前提下重试，取自响应体，非布尔值一律视为 false。
- *   allowContinue: 是否允许继续分析；false 表示必须 Fail Closed。
- *   details: 结构化补充信息（候选场景、字段名、provider 等）。
- *   requestId: 请求追踪标识；服务端未带 X-Request-Id 时为 null。
- *   suggestedAction: 按 code 给出的处置动作，见 SUGGESTED_ACTIONS。
+ * 响应体是标准错误体（含 error 对象），或响应体形态不符合契约（UNPARSEABLE_ERROR）。
+ * 字段名沿用 CEP 的语义，只把 allow_continue 与 request_id 转成 camelCase。
  */
 export class CepApiError extends Error {
-  /**
-   * 参数:
-   *   init: 字段集合。除 code 外都可省略，省略时按「无信息」处理而不是抛错——
-   *         错误处理路径本身再抛错，会让调用方拿到一个既不是业务错误也不是网络
-   *         错误的第三种失败。
-   */
   constructor(init) {
     const options = init && typeof init === 'object' ? init : {}
     const code =
@@ -95,9 +71,7 @@ export class CepApiError extends Error {
       typeof options.message === 'string' && options.message !== ''
         ? options.message
         : 'CEP 返回了未分类错误（错误码 ' + code + '）'
-
     super(message)
-
     this.name = 'CepApiError'
     this.code = code
     this.status = typeof options.status === 'number' ? options.status : null
@@ -109,13 +83,6 @@ export class CepApiError extends Error {
       options.details !== null && typeof options.details === 'object' ? options.details : {}
     this.requestId = options.requestId === undefined ? null : options.requestId
   }
-
-  /**
-   * 按错误码返回处置动作。
-   *
-   * 用 Object.hasOwn 而不是直接取值：code 来自服务端响应，若恰好是 constructor、
-   * toString 这类原型链上的名字，直接取值会拿到一个函数而不是字符串。
-   */
   get suggestedAction() {
     return Object.hasOwn(SUGGESTED_ACTIONS, this.code) ? SUGGESTED_ACTIONS[this.code] : ACTION_UNKNOWN
   }
@@ -124,13 +91,13 @@ export class CepApiError extends Error {
 /**
  * 逐层寻找底层异常里的诊断码（例如 ECONNREFUSED、ENOTFOUND）。
  *
- * 为什么要往下钻一层：Node 的 fetch 把真实的网络错误包成 TypeError('fetch failed')，
- * 真正的原因在 cause 链的更深处。若只记录最外层的 message，日志里就只剩
- * 「fetch failed」——它无法区分「端口没开」「DNS 解析不了」「证书不认」，
- * 而这三者的处置完全不同。只认字符串码：DOMException 的 code 是数字，混进来
- * 只会让日志多一个无意义的数字。
- *
+ * 为什么要往下钻一层：Node 的 fetch 把真实的网络错误包成 TypeError('fetch failed')，真正
+ * 的原因在 cause 链更深处。只记录最外层 message 时，日志里只剩「fetch failed」——它无法
+ * 区分「端口没开」「DNS 解析不了」「证书不认」，而这三者的处置完全不同。
+ * 只认字符串码：DOMException 的 code 是数字，混进来只会让日志多一个无意义的数字。
  * 深度上限 4 是为了防御环形 cause 链（异常对象允许自引用）。
+ * @param {unknown} cause 底层异常。
+ * @returns {string|null} 诊断码；找不到时返回 null。
  */
 function findErrorCode(cause) {
   let current = cause
@@ -146,46 +113,34 @@ function findErrorCode(cause) {
   return null
 }
 
-/** 把底层异常压成一段可读说明，供 CepUnavailableError 的 message 使用。 */
+/**
+ * 把底层异常压成一段可读说明，供不可达错误的信息使用。
+ * @param {unknown} cause 底层异常。
+ * @returns {string} 可读说明（为空串表示没有可用信息）。
+ */
 function describeCause(cause) {
   if (!(cause instanceof Error)) {
     return ''
   }
-
   const text = typeof cause.message === 'string' && cause.message !== '' ? cause.message : cause.name
   const code = findErrorCode(cause)
   return code === null ? '：' + text : '：' + text + ' [' + code + ']'
 }
 
 /**
- * CEP 不可达（连接失败或超时）。
+ * CEP 不可达（连不上、超时、DNS 失败）：这是「这次没拿到」，不是 CEP 的结论。
  *
- * 与 CepApiError 的区别是语义上的，不只是类型上的：本异常意味着「这次没有拿到
- * 任何业务结论」，因此可以安全地降级；而 CepApiError 意味着「结论就是不行」，
- * 必须向上暴露。
- *
- * 属性:
- *   reason: network 表示连接失败、DNS 失败或响应体读取中断；timeout 表示超时。
- *   url: 本次请求的目标地址，便于日志定位。
- *   cause: 底层异常（例如 ECONNREFUSED 的 Error 或超时的 DOMException），
- *          保留它才能在不复现的情况下判断到底是拒绝连接还是超时。
+ * 调用方可以据此降级继续，但必须把「本次上下文缺失」说清楚，否则会得到一份看起来
+ * 完整、实际没有 CEP 支撑的结论。
  */
 export class CepUnavailableError extends Error {
-  /**
-   * 参数:
-   *   init.url: 请求地址。
-   *   init.reason: network 或 timeout；其它取值按 network 处理。
-   *   init.cause: 底层异常，原样保留。
-   */
   constructor(init) {
     const options = init && typeof init === 'object' ? init : {}
     const reason = options.reason === 'timeout' ? 'timeout' : 'network'
     const url = typeof options.url === 'string' ? options.url : 'CEP 服务'
     const cause = options.cause
     const summary = describeCause(cause)
-
     super('无法连接 ' + url + '（' + reason + '）' + summary, { cause })
-
     this.name = 'CepUnavailableError'
     this.reason = reason
     this.url = typeof options.url === 'string' ? options.url : null
@@ -197,14 +152,15 @@ export class CepUnavailableError extends Error {
 /**
  * 把顶层键从 snake_case 翻译成 camelCase。
  *
- * 只动第一层：bundle、decision 这类嵌套对象是 CEP 的产物结构，递归改名会让
- * 「原样透传」的承诺失效——审计要能看到 CEP 到底发了什么字段。数组与标量原样返回。
+ * 只动第一层：bundle、decision 这类嵌套对象是 CEP 的产物结构，递归改名会让「原样透传」
+ * 的承诺失效——审计要能看到 CEP 到底发了什么字段。数组与标量原样返回。
+ * @param {unknown} value 响应体。
+ * @returns {unknown} 翻译后的对象。
  */
 function camelizeTopLevel(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return value
   }
-
   const result = {}
   for (const key of Object.keys(value)) {
     result[toCamelCase(key)] = value[key]
@@ -212,12 +168,15 @@ function camelizeTopLevel(value) {
   return result
 }
 
-/** 单个键的 snake_case 到 camelCase 转换；没有下划线时原样返回。 */
+/**
+ * 单个键的 snake_case 到 camelCase 转换；没有下划线时原样返回。
+ * @param {string} key 原始键名。
+ * @returns {string} 转换结果。
+ */
 function toCamelCase(key) {
   if (!key.includes('_')) {
     return key
   }
-
   const parts = key.split('_')
   let result = parts[0]
   for (let index = 1; index < parts.length; index += 1) {
@@ -230,12 +189,18 @@ function toCamelCase(key) {
   return result
 }
 
-/** 解析响应文本；空体或非法 JSON 返回 undefined，与「值为 null」区分开。 */
+/**
+ * 解析响应正文：空正文按 null 处理，解析失败返回一个可识别的失败标记。
+ *
+ * 不直接抛错：调用方需要区分「正文不是 JSON」与「JSON 但不是对象」两种形态，而这两种
+ * 都属于「服务端回了不符合契约的东西」，处置相同（记 UNPARSEABLE_ERROR）。
+ * @param {string} raw 响应正文。
+ * @returns {{ok: boolean, value: unknown}} 解析结果。
+ */
 function parseJson(raw) {
   if (typeof raw !== 'string' || raw.trim() === '') {
     return undefined
   }
-
   try {
     return JSON.parse(raw)
   } catch {
@@ -243,7 +208,14 @@ function parseJson(raw) {
   }
 }
 
-/** 校验 baseUrl 并去掉尾斜杠，避免拼出双斜杠路径。 */
+/**
+ * 归一化服务根地址：去首尾空白与尾斜杠，空值抛 TypeError。
+ *
+ * 去尾斜杠是为了不拼出双斜杠路径：某些网关会把 //v1/x 判成另一个资源。
+ * @param {unknown} value 原始地址。
+ * @returns {string} 归一化后的地址。
+ * @throws {TypeError} 地址缺失或为空时抛出。
+ */
 function normalizeBaseUrl(value) {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new TypeError('createCepClient 需要非空的 baseUrl，例如 http://127.0.0.1:8080')
@@ -252,11 +224,9 @@ function normalizeBaseUrl(value) {
 }
 
 /**
- * 生成超时信号。
- *
- * timeoutMs 非正数或非有限值时返回 undefined，表示不限时（调用方自己负责，
- * 例如在测试里用假 fetch 直接 rejected）。AbortSignal.timeout 不存在时同样
- * 退化为不限时，而不是抛错——缺一个可选能力不该让整个客户端装不起来。
+ * 造一个超时信号：优先用 AbortSignal.timeout，缺失时退回 setTimeout 加 AbortController。
+ * @param {number} timeoutMs 超时毫秒数。
+ * @returns {{signal: AbortSignal, clear: Function}} 信号与清理函数。
  */
 function createTimeoutSignal(timeoutMs) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -268,7 +238,11 @@ function createTimeoutSignal(timeoutMs) {
   return AbortSignal.timeout(timeoutMs)
 }
 
-/** 判断响应是否成功；假 Response 可能只给状态码，因此两条路都认。 */
+/**
+ * 判断响应是否属于成功区间（2xx 或调用方显式放行的状态码）。
+ * @param {object} response fetch 响应。
+ * @returns {boolean} 是否成功。
+ */
 function isOkResponse(response) {
   if (response.ok === true) {
     return true
@@ -277,27 +251,19 @@ function isOkResponse(response) {
 }
 
 /**
- * 创建 CEP 的 JSON 传输通道（零业务语义，只有收发与错误分流）。
- *
- * 【为什么把它单独抽出来】
- * 改造后运行时多了三条直连通道：GET /v1/profiles/{scene}（取配置）、
- * POST /v1/capability-tokens（取凭证）、POST /v1/providers/{id}/read（取数）、
- * POST /v1/manifests/batch（回传账本）。它们都必须遵守同一套「不可达」与
- * 「业务错误」的分流约定，也必须共用同一套超时与报文解析。若各写一份，
- * 迟早出现「某条通道把 403 当成网络故障重试三次」这种口径分裂。
+ * 创建 JSON 传输通道：所有 CEP 端点的唯一实现。
  *
  * 参数:
- *   options.baseUrl: 服务根地址；尾斜杠会被去掉。
- *   options.timeoutMs: 单次请求超时毫秒数，默认 30000；非正数表示不限时。
- *   options.fetchImpl: 注入的 fetch 实现，默认用全局 fetch。
+ * options.baseUrl: CEP 服务根地址（必填）。
+ * options.timeoutMs: 单次请求超时，默认 15000。
+ * options.fetchImpl: 注入的 fetch，测试用它隔离网络。
+ * options.headers: 每次请求都附加的头（例如主体引用）。
  *
  * 返回:
- *   { request }，request(method, path, { body, headers, acceptStatuses }) 返回
- *   { status, headers, payload }；payload 已做顶层 camelCase 翻译，304 时为 undefined。
- *
- * 异常:
- *   CepUnavailableError: 连不上、超时、响应体读取中断。
- *   CepApiError: 非 2xx 且不在 acceptStatuses 里，或响应体形态不符合契约。
+ * { request(method, path, init) }：init 支持 headers、body、acceptStatuses、camelize。
+ * 业务错误抛 CepApiError，网络与超时抛 CepUnavailableError——两者不可混。
+ * @param {object} options 见上。
+ * @returns {{request: Function}} 传输通道。
  */
 export function createJsonTransport(options) {
   const settings = options === null || options === undefined ? {} : options
@@ -312,23 +278,15 @@ export function createJsonTransport(options) {
   if (fetchImpl === null) {
     throw new TypeError('createJsonTransport 需要可用的 fetch：请传入 fetchImpl 或使用 Node 18 及以上版本')
   }
-
   /**
-   * 发一次请求并分流失败。
+   * 发一次请求并把结果整理成 { status, headers, payload }。
    *
-   * 三段式：连接段只把「连不上」映射为 CepUnavailableError；读体段把「读到一半
-   * 断开」同样算不可达；判定段才区分业务错误与契约破坏。业务错误在 HTTP 层仍然
-   * 是一次成功往返，因此绝不能被连接段的 catch 吞成不可达。
-   *
-   * 参数:
-   *   method: HTTP 方法。
-   *   path: 以斜杠开头的路径。
-   *   init.body: 请求体；undefined 表示不带体。
-   *   init.headers: 额外请求头（合并进默认的 accept）。
-   *   init.acceptStatuses: 额外视为成功的状态码（例如条件请求的 304）。
-   *
-   * 返回:
-   *   { status, headers, payload }。
+   * 错误分流：网络层失败与超时抛 CepUnavailableError；非成功状态且错误体可解析时抛
+   * CepApiError（保留 code、retryable、allowContinue），不可解析时记 UNPARSEABLE_ERROR。
+   * @param {string} method HTTP 方法。
+   * @param {string} path 以斜杠开头的路径。
+   * @param {object} [init] headers、body、acceptStatuses、camelize。
+   * @returns {Promise<{status: number, headers: object, payload: unknown}>} 响应。
    */
   async function request(method, path, init) {
     const spec = init === null || init === undefined ? {} : init
@@ -340,7 +298,6 @@ export function createJsonTransport(options) {
         if (value !== undefined && value !== null) headers[key] = value
       }
     }
-
     const requestInit = { method, headers }
     const signal = createTimeoutSignal(timeoutMs)
     if (signal !== undefined) {
@@ -350,7 +307,6 @@ export function createJsonTransport(options) {
       headers['content-type'] = 'application/json'
       requestInit.body = JSON.stringify(spec.body)
     }
-
     let response
     try {
       response = await fetchImpl(url, requestInit)
@@ -361,17 +317,14 @@ export function createJsonTransport(options) {
         cause
       })
     }
-
     let raw
     try {
       raw = await response.text()
     } catch (cause) {
       throw new CepUnavailableError({ url, reason: 'network', cause })
     }
-
     const status = typeof response.status === 'number' ? response.status : null
     const accepted = Array.isArray(spec.acceptStatuses) ? spec.acceptStatuses : []
-
     if (isOkResponse(response) || (status !== null && accepted.includes(status))) {
       // 304 与空体没有载荷，这是正常结果而不是契约破坏：条件请求的全部意义就是
       // 「没有新内容」，此时不该逼调用方去解析一个空体。
@@ -399,11 +352,9 @@ export function createJsonTransport(options) {
         payload: spec.camelize === false ? parsedOk : camelizeTopLevel(parsedOk)
       }
     }
-
     const parsed = parseJson(raw)
     const errorBody =
       parsed !== undefined && parsed !== null && typeof parsed === 'object' ? parsed.error : null
-
     if (
       errorBody !== null &&
       typeof errorBody === 'object' &&
@@ -420,7 +371,6 @@ export function createJsonTransport(options) {
         requestId: errorBody.request_id
       })
     }
-
     throw new CepApiError({
       code: UNPARSEABLE_CODE,
       status,
@@ -431,44 +381,37 @@ export function createJsonTransport(options) {
         raw.slice(0, 200)
     })
   }
-
   return { request }
 }
 
 /**
- * 创建 CEP 客户端。
+ * 创建 CEP 业务客户端（healthz、上下文解析、工具代理调用）。
  *
- * 【本模块的定位：保留但弱化】
- * 改造后运行时的主通道是 Profile（配置）、capability token（凭证）与
- * Provider 直读（取数），本客户端的 resolveContext 不再出现在任何热路径上，
- * 仅作为 cepToolProxy 配置项的回落通道存在（默认关闭，见 index.js 的
- * cepToolProxy）。保留它是为了让既有部署可以逐个开关迁移，而不是一次性切换。
+ * 这一层只服务于两条用途：健康检查与 deprecated 的 /v1/tools/invoke 回落。主链路的
+ * 取数已经直连 Provider，不再经过这里。
  *
  * 参数:
- *   options.baseUrl: CEP 服务根地址，例如 http://127.0.0.1:8080；尾斜杠会被去掉。
- *   options.principal: 主体引用（形如 sub:u-chenxf@sf），写入 X-CEP-Principal。
- *       为空或空串时**不发**该请求头——发一个空串等于宣称「主体是空」，服务端
- *       会把它当成已鉴权主体继续处理，比缺头更危险。
- *   options.scopes: 能力域 scope 列表，非空时以逗号分隔写入 X-CEP-Scopes。
- *   options.timeoutMs: 单次请求超时毫秒数，默认 30000；非正数表示不限时。
- *   options.fetchImpl: 注入的 fetch 实现，默认用全局 fetch；测试靠它隔离网络。
+ * options.baseUrl: CEP 服务根地址（必填）。
+ * options.principal: 主体引用（必填）。
+ * options.scopes: 能力域清单。
+ * options.timeoutMs: 单次请求超时。
+ * options.fetchImpl: 注入的 fetch。
  *
  * 返回:
- *   { healthz, resolveContext, invokeTool } 三个方法。
+ * { healthz, resolveContext, invokeTool } 三个方法。
+ * @param {object} options 见上。
+ * @returns {object} CEP 业务客户端。
  */
 export function createCepClient(options) {
   const settings = options && typeof options === 'object' ? options : {}
   const baseUrl = normalizeBaseUrl(settings.baseUrl)
-
   const principal =
     typeof settings.principal === 'string' && settings.principal.trim() !== ''
       ? settings.principal
       : null
-
   const scopes = Array.isArray(settings.scopes)
     ? settings.scopes.filter((scope) => typeof scope === 'string' && scope.trim() !== '')
     : []
-
   // 传输通道统一走 createJsonTransport：本文件里「不可达」与「业务错误」的分流
   // 只有一处实现，四个直连端点（Profile、凭证、Provider 直读、账本批量）共用它。
   const transport = createJsonTransport({
@@ -476,16 +419,12 @@ export function createCepClient(options) {
     timeoutMs: Number.isFinite(settings.timeoutMs) ? settings.timeoutMs : 30000,
     fetchImpl: settings.fetchImpl
   })
-
   /**
-   * 三个业务方法的统一入口：补身份请求头，再把载荷交回去。
-   *
-   * 参数:
-   *   method: HTTP 方法。
-   *   path: 以斜杠开头的路径。
-   *   body: 请求体；undefined 表示不带体（GET 与无体 POST 都不发 content-type）。
-   * 返回:
-   *   已做顶层 camelCase 翻译的响应对象。
+   * 业务请求：拼好身份头、发出、把顶层键翻成 camelCase。
+   * @param {string} method HTTP 方法。
+   * @param {string} path 路径。
+   * @param {unknown} body 请求体（GET 时为 null）。
+   * @returns {Promise<unknown>} 响应正文。
    */
   async function request(method, path, body) {
     const headers = {}
@@ -498,14 +437,7 @@ export function createCepClient(options) {
     const result = await transport.request(method, path, { headers, body })
     return result.payload
   }
-
   return {
-    /**
-     * 健康检查：GET /healthz。
-     *
-     * 返回装配结果的只读快照。specsLoaded 为 0 或 providers 为空说明装配成功但
-     * 资产为空，属于配置错误，调用方应据此告警而不是当作正常。
-     */
     async healthz() {
       const payload = await request('GET', '/healthz')
       return {
@@ -515,22 +447,6 @@ export function createCepClient(options) {
         providers: Array.isArray(payload.providers) ? payload.providers : []
       }
     },
-
-    /**
-     * 解析并组装上下文：POST /v1/context/resolve。
-     *
-     * 参数:
-     *   input.agentId: 发起请求的 Agent 标识。
-     *   input.task: 用户任务原文，场景解析与度量匹配都读它。
-     *   input.sessionId: 会话标识。
-     *   input.sceneHint: 用户显式选择的场景名；undefined 表示交给解析链推断。
-     *   input.defaultProfile: Agent 配置的默认场景；undefined 表示未配置。
-     * 返回:
-     *   { bundle, resolution, decision, manifestId, bundleId }。
-     *
-     * 必填字段不在客户端校验：缺字段时服务端返回 422 INVALID_REQUEST，那才是
-     * 接口契约的单一事实来源。客户端提前抛 TypeError 会造出第二套口径。
-     */
     async resolveContext(input) {
       const source = input && typeof input === 'object' ? input : {}
       const body = {}
@@ -539,7 +455,6 @@ export function createCepClient(options) {
       assignDefined(body, 'session_id', source.sessionId)
       assignDefined(body, 'scene_hint', source.sceneHint)
       assignDefined(body, 'default_profile', source.defaultProfile)
-
       const payload = await request('POST', '/v1/context/resolve', body)
       return {
         bundle: payload.bundle,
@@ -549,19 +464,6 @@ export function createCepClient(options) {
         bundleId: payload.bundleId
       }
     },
-
-    /**
-     * 按用途调用只读工具取数：POST /v1/tools/invoke。
-     *
-     * 参数:
-     *   input.task: 当前任务原文。
-     *   input.purpose: 工具用途，例如 metric_definitions。
-     *   input.constraints: 口径约束，原样下发给 Provider。
-     *   input.onDate: 口径生效基准日，格式 YYYY-MM-DD；undefined 时不发该键，
-     *       保持服务端的默认语义（空字符串不是「不指定」，会被当作非法日期）。
-     * 返回:
-     *   { providerId, purpose, fragments, filteredOut, latencyMs, warnings }。
-     */
     async invokeTool(input) {
       const source = input && typeof input === 'object' ? input : {}
       const body = {}
@@ -569,7 +471,6 @@ export function createCepClient(options) {
       assignDefined(body, 'purpose', source.purpose)
       assignDefined(body, 'constraints', source.constraints)
       assignDefined(body, 'on_date', source.onDate)
-
       const payload = await request('POST', '/v1/tools/invoke', body)
       return {
         providerId: payload.providerId,
@@ -583,7 +484,16 @@ export function createCepClient(options) {
   }
 }
 
-/** 只在值不是 undefined 时写入，保证可选字段不出现在请求体里。 */
+/**
+ * 仅当值不是 undefined 时写入目标对象。
+ *
+ * 为什么不用 Object.assign：它会把 undefined 也写进去，于是请求体里出现一个值为
+ * undefined 的键，序列化后消失、但服务端看到的键集与调用方以为的不一致。
+ * @param {object} target 目标对象。
+ * @param {string} key 键名。
+ * @param {unknown} value 值。
+ * @returns {void}
+ */
 function assignDefined(target, key, value) {
   if (value !== undefined) {
     target[key] = value

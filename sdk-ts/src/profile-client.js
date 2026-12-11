@@ -41,6 +41,14 @@ import {
 /** 本运行时认识的 Profile schema 版本。不认识就拒绝启动，不猜字段含义。 */
 export const SUPPORTED_PROFILE_SCHEMA_VERSIONS = Object.freeze([1])
 
+/**
+ * 按数组遍历的 Profile 字段。
+ *
+ * 只列「不是数组就会静默出错」的那些：遍历对象会抛错、遍历 undefined 什么都不做，
+ * 两种表现都是「配置看着在、实际没生效」，而调用方只会看到「工具一个都没有」。
+ */
+const PROFILE_ARRAY_FIELDS = Object.freeze(['stable_sections', 'tools', 'providers', 'intent_rules'])
+
 /** 磁盘缓存的外层结构标识，用于识别旧格式（旧格式按无缓存处理）。 */
 export const PROFILE_CACHE_SCHEMA = 'cep-profile-cache/v1'
 
@@ -325,6 +333,22 @@ export function validateProfile(profile, scene) {
         '版本不认识就拒绝启动：字段都还在、含义已经变了，照旧解释会得到一份读得通但算错的配置。',
       { scene, schemaVersion: version }
     )
+  }
+
+  // 三个「必须是数组」的字段。改造前这段校验分散在各宿主里，下沉到 SDK 后
+  // 由这里统一把关——理由：它们是遍历类字段，不是数组就会在挂载期静默跳过
+  // （for...of 对对象抛错、对 undefined 静默不循环），表现为「工具一个都没有」
+  // 而没有任何报错。宁可启动时拒绝，也不要带着空工具集跑起来。
+  for (const key of PROFILE_ARRAY_FIELDS) {
+    const value = profile[key]
+    if (value === undefined || value === null) continue
+    if (Array.isArray(value) === false) {
+      throw new ProfileSchemaError(
+        '场景 ' + JSON.stringify(scene) + ' 的 Profile 字段 ' + key + ' 必须是数组：' +
+          '收到 ' + typeof value + '。该字段按数组遍历，类型不对会让整段配置被静默跳过。',
+        { scene, field: key }
+      )
+    }
   }
 }
 

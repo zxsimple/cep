@@ -345,7 +345,10 @@ function ageCache(home, scene, ageMs) {
   const target = join(home, 'profiles', scene + '.json')
   const parsed = JSON.parse(readFileSync(target, 'utf8'))
   const staleAt = new Date(Date.now() - ageMs).toISOString()
-  parsed.fetched_at = staleAt
+  // 缓存格式由 SDK 的 fetchProfile 决定（键名 fetchedAt）：改缓存时刻必须按同一份格式写，
+  // 否则读到的是「刚拉取」而不是「很久以前」，这条用例就退化成恒真。
+  parsed.fetchedAt = staleAt
+  delete parsed.fetched_at
   writeFileSync(target, JSON.stringify(parsed), 'utf8')
   return staleAt
 }
@@ -446,7 +449,7 @@ test('AT-006 profile_stale：缓存超过 TTL 后必须回源刷新，不得静�
     // ⑤ 刷新结果必须覆盖本地缓存，否则下次冷启动又回到旧口径。
     const cached = JSON.parse(readFileSync(join(home, 'profiles', SCENE + '.json'), 'utf8'))
     assert.equal(cached.profile.spec_version, '1.1.0', '刷新后的产物必须落回缓存')
-    assert.notEqual(cached.fetched_at, staleAt, '缓存时刻必须被刷新，否则永远判定超期')
+    assert.notEqual(cached.fetchedAt, staleAt, '缓存时刻必须被刷新，否则永远判定超期')
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -487,7 +490,7 @@ test('AT-006 profile_stale：CEP 不可达且缓存超期时必须显式告警�
 /**
  * 造一份「缓存时刻已超出 TTL」的缓存文件。
  *
- * 直接改磁盘上的 fetched_at 而不是改 Profile 里的 ttl_seconds：要验证的是
+ * 直接改磁盘上的缓存时刻而不是改 Profile 里的 ttl_seconds：要验证的是
  * 「真实时间流逝导致过期」，改 ttl 只是换了个数字，测不出年龄计算对不对。
  * @param {string} cepHome 隔离 home。
  * @param {string} scene 场景名。
@@ -496,7 +499,8 @@ test('AT-006 profile_stale：CEP 不可达且缓存超期时必须显式告警�
 function ageCacheTo(cepHome, scene, ageMs) {
   const path = join(cepHome, 'profiles', scene + '.json')
   const cached = JSON.parse(readFileSync(path, 'utf8'))
-  cached.fetched_at = new Date(Date.now() - ageMs).toISOString()
+  cached.fetchedAt = new Date(Date.now() - ageMs).toISOString()
+  delete cached.fetched_at
   writeFileSync(path, JSON.stringify(cached, null, 2), 'utf8')
 }
 
@@ -555,7 +559,7 @@ test('AT-006c：场景切换读到的缓存已过期时，必须显著告警而�
       ]
       })
     )
-    const profileClient = await import('../src/profile-client.js')
+    const profileClient = await import('../src/profile.js')
     const client = profileClient.createProfileClient({
       cepBaseUrl: stub.baseUrl,
       principal: 'sub:u-cep-runtime@sf',
@@ -618,7 +622,7 @@ test('AT-006d：缓存未过期时不得误报告警', async () => {
       ]
       })
     )
-    const profileClient = await import('../src/profile-client.js')
+    const profileClient = await import('../src/profile.js')
     const client = profileClient.createProfileClient({
       cepBaseUrl: stub.baseUrl,
       principal: 'sub:u-cep-runtime@sf',
@@ -648,7 +652,7 @@ test('AT-006d：缓存未过期时不得误报告警', async () => {
 test('stalenessOf 的三种状态：过期、新鲜、无法判定', async () => {
   // 三种状态必须可区分。把「无法判定」当成新鲜是乐观假设，
   // 当成过期是误报；两者都不该被静默合并进另一侧。
-  const { createProfileClient } = await import('../src/profile-client.js')
+  const { createProfileClient } = await import('../src/profile.js')
   const client = createProfileClient({
     cepBaseUrl: 'http://127.0.0.1:1',
     principal: 'sub:x@sf',

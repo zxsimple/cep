@@ -238,11 +238,17 @@ claude-verify: ## Claude Runtime 完整校验（安装 + 测试 + 演示，演�
 # SDK 是宿主无关的消费层，两个 Runtime 的改造依赖它先绿。
 # 契约用例是双语言实现等价的唯一判据，因此单列一个目标，失败时一眼看出是契约漂移。
 SDK := $(CURDIR)/sdk-ts
-SDK_MIN_CASES ?= 85
+SDK_MIN_CASES ?= 91
 SDK_MIN_TESTS ?= 46
 
-sdk-cases: ## 跑 SDK 契约用例（语言无关，85 条）
-	@cd "$(SDK)" && $(NODE) scripts/run-cases.mjs
+sdk-cases: ## 跑 SDK 契约用例（语言无关，含用例数守卫）
+	@cd "$(SDK)" && out=$$($(NODE) scripts/run-cases.mjs 2>&1); code=$$?; \
+	echo "$$out"; \
+	if [ "$$code" -ne 0 ]; then exit $$code; fi; \
+	count=$$(echo "$$out" | sed -n 's/^总计：通过 \([0-9]*\)，失败.*/\1/p'); \
+	if [ -z "$$count" ] || [ "$$count" -lt "$(SDK_MIN_CASES)" ]; then \
+		echo "契约用例数 $$count 低于下限 $(SDK_MIN_CASES)，疑似用例文件未被读到"; exit 1; fi; \
+	echo "契约用例通过：$$count 条（下限 $(SDK_MIN_CASES)）" 
 
 sdk-test: ## 跑 SDK 的 IO 测试（node:test，含用例数守卫）
 	@cd "$(SDK)" && out=$$($(NODE) --test test/*.test.mjs 2>&1); code=$$?; \

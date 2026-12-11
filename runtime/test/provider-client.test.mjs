@@ -25,7 +25,9 @@ import { after, before, test } from 'node:test'
 
 import { CapabilityTokenError, createCapabilityClient } from '../src/capability.js'
 import { createCepClient } from '../src/cep-client.js'
-import { providerIdFor, createProviderClient } from '../src/provider-client.js'
+// provider-client 已拆掉：mcp / cli 分派下沉到 SDK 执行器，剩下的
+// 「经 CEP 直读 + Provider 推导」留在 provider.js，断言保持不变。
+import { providerIdFor, createProviderClient } from '../src/provider.js'
 
 /** 桩服务状态。 */
 const stub = { server: null, baseUrl: null, requests: [], tokenStatus: 200 }

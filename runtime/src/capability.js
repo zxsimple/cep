@@ -2,22 +2,18 @@
  * 能力凭证（capability）：运行时直连 Provider 取数时用的短期票据。
  *
  * 【为什么需要它】
- * 改造前取数走 /v1/tools/invoke，也就是「让 CEP 替我调 Provider」：身份、
- * 场景、口径、授权全在 CEP 进程内完成，运行时只是转发者。改成直连
- * POST /v1/providers/{provider_id}/read 之后，Provider 侧需要自己判断
- * 「这次取数代表谁、在哪个场景里、能不能读这一路」，因此必须带一张凭证。
+ * 改造前取数走 /v1/tools/invoke，也就是「让 CEP 替我调 Provider」：身份、场景、口径、
+ * 授权全在 CEP 进程内完成，运行时只是转发者。改成直连之后，运行时必须自己证明「我有权
+ * 取这一类数据」，凭证就是那张证明。
  *
- * 凭证的语义是三元组：主体 + 能力域 + 场景，缺一不可——
- *   只有主体与 scope 时，一个为客诉分析签发的凭证就能读时效分析的口径；
- *   只有场景时无法回答「取数代表谁」。
+ * 【为什么凭证只在 http 通道生效】
+ * mcp 与 cli 两条路根本不经过 CEP：运行时直接拉起 Provider 自己的接入程序，数据级 ACL
+ * 由 Provider 自己判。在这种情况下附带 CEP 的 token 不但无意义，还会让 Provider 误以为
+ * 鉴权发生在 CEP 侧从而放松自己的检查——那才是真正的安全缺口。
  *
- * 【两件必须做对的小事】
- *   1. 主动刷新：凭证过期后取数会 401，而 401 在重试语义上是「不可恢复」的。
- *      因此本模块在过期前 60 秒就换新票，把「过期」变成正常情况下不会发生的事。
- *      60 秒这个窗口要大于一次取数的耗时上界，否则「刚检查完还没用就过期」。
- *   2. 刷新失败时的降级：CEP 短暂抖动不该让一次分析断在半路。旧凭证只要还没
- *      真过期就继续用（并记 warn），真过期了就抛错并把排查方向写清楚——
- *      「检查 CEP 可达性」与「检查 scope 授权」是两类完全不同的问题。
+ * 【刷新口径】
+ * 过期前 60 秒主动换票。换票失败时，只要旧票据还没真过期就继续用并打告警（记为 degraded），
+ * 真过期了才抛错：把一次 CEP 抖动升级成「不能取数」，会让一次短暂故障变成整场分析失败。
  *
  * 约定：注释与错误信息使用中文（全角标点），标识符使用英文。
  * 本文件不使用反引号与模板字符串。
@@ -28,21 +24,16 @@ import { createJsonTransport } from './cep-client.js'
 /** 默认主动刷新窗口：过期前 60 秒换票。 */
 export const DEFAULT_REFRESH_SKEW_MS = 60000
 
-/** 默认申请的有效期（秒）。服务端上限 900，超出会被截断并如实回显。 */
+/** 默认申请的有效期（秒）；服务端上限 900，超出会被截断并如实回显。 */
 export const DEFAULT_TOKEN_TTL_SECONDS = 900
 
 /**
- * 拿不到可用凭证。
+ * 既拿不到新票据、旧票据也已过期。
  *
- * 这是「取数通道不可用」，不是「取数结果为空」：前者必须让调用方看到失败，
- * 否则模型会把「没有凭证」误读成「这个指标没有数据」。
+ * 单独一个类型：调用方要能把它与「Provider 拒绝了这次请求」区分开——前者要人去看 CEP
+ * 可达性与 scope 授权，后者是数据侧的业务拒绝。
  */
 export class CapabilityTokenError extends Error {
-  /**
-   * 参数:
-   *   message: 中文说明。
-   *   cause: 底层异常（CepUnavailableError 或 CepApiError）。
-   */
   constructor(message, cause) {
     super(message, cause === undefined ? undefined : { cause })
     this.name = 'CapabilityTokenError'
@@ -52,12 +43,11 @@ export class CapabilityTokenError extends Error {
 }
 
 /**
- * 归一化 scope 列表：去空白、去重、排序。
+ * 归一化 scope 清单：去空、去重、排序。
  *
- * 排序是缓存键的一部分：同一组 scope 以不同顺序传入必须命中同一条缓存，
- * 否则按工具注册顺序调用时会反复签票。
- * @param {unknown} scopes 原始 scope 列表。
- * @returns {string[]} 归一化结果。
+ * 排序是为了让缓存键稳定：同一组 scope 换个书写顺序不该被当成两张不同的票据。
+ * @param {unknown} scopes 原始 scope 数组。
+ * @returns {string[]} 归一化后的清单。
  */
 function normalizeScopes(scopes) {
   if (!Array.isArray(scopes)) return []
@@ -73,9 +63,9 @@ function normalizeScopes(scopes) {
 }
 
 /**
- * 把异常压成一句可读原因。
+ * 把任意抛出物渲染成一句话，用于告警与错误信息。
  * @param {unknown} error 任意抛出物。
- * @returns {string} 描述。
+ * @returns {string} 可读描述。
  */
 function describeError(error) {
   if (error === null || error === undefined) return '未知错误'
@@ -89,19 +79,19 @@ function describeError(error) {
  * 创建凭证客户端。
  *
  * 参数:
- *   options.cepBaseUrl: CEP 服务根地址（必填，或改传 transport）。
- *   options.transport: 注入的传输通道（测试与复用）。
- *   options.principal: 凭证代表的主体引用（必填）。
- *   options.scopes: 调用方自身已授权的 scope；仅用于诊断提示，签发按 ensureToken 入参。
- *   options.timeoutMs: 单次请求超时，默认 10000。
- *   options.fetchImpl: 注入的 fetch。
- *   options.clock: 注入的时钟（返回毫秒），测试用它推进时间。
- *   options.logger: 日志门面。
- *   options.refreshSkewMs: 主动刷新窗口，默认 60000。
- *   options.ttlSeconds: 申请的有效期，默认 900。
+ * options.cepBaseUrl / options.transport: CEP 地址或注入的传输通道。
+ * options.principal: 主体引用，写入 X-CEP-Principal（必填）。
+ * options.scopes: 调用方自身的能力域，签发时随请求头上送。
+ * options.ttlSeconds: 申请的有效期（秒），服务端会按上限截断并如实回显。
+ * options.clock: 注入时钟（毫秒），测试用它推进「快过期」的场景。
+ * options.timeoutMs: 单次请求超时，默认 10000。
+ * options.fetchImpl: 注入的 fetch。
+ * options.logger: 日志门面。
  *
  * 返回:
- *   { ensureToken, peek, invalidate, size }。
+ * { ensureToken }：按「场景加 scope 集合」缓存，命中且未进入刷新窗口时复用。
+ * @param {object} options 见上。
+ * @returns {{ensureToken: Function}} 凭证客户端。
  */
 export function createCapabilityClient(options) {
   const settings = options === null || options === undefined ? {} : options
@@ -113,7 +103,6 @@ export function createCapabilityClient(options) {
           fetchImpl: settings.fetchImpl
         })
       : settings.transport
-
   const principal =
     typeof settings.principal === 'string' && settings.principal.trim() !== ''
       ? settings.principal.trim()
@@ -121,7 +110,6 @@ export function createCapabilityClient(options) {
   if (principal === null) {
     throw new TypeError('createCapabilityClient 需要非空的 principal，例如 sub:u-cep-runtime@sf')
   }
-
   // 调用方自身已授权的 scope，写入 X-CEP-Scopes。
   //
   // 【为什么这条请求头是必需的，不能只靠请求体】
@@ -135,7 +123,6 @@ export function createCapabilityClient(options) {
         .map((scope) => scope.trim())
         .filter((scope) => scope !== '')
     : []
-
   const clock = typeof settings.clock === 'function' ? settings.clock : () => Date.now()
   const refreshSkewMs = Number.isFinite(settings.refreshSkewMs) && settings.refreshSkewMs >= 0
     ? settings.refreshSkewMs
@@ -155,16 +142,14 @@ export function createCapabilityClient(options) {
         }
       }
     : settings.logger
-
-  /** 凭证缓存：场景加 scope 组合到凭证条目。 */
+  /** 票据缓存：键是场景加 scope 集合，值是票据与过期时刻。 */
   const cache = new Map()
-
   /**
-   * 把缓存条目转成对外的返回值。
+   * 把内部缓存条目整理成调用方要的形状（含剩余有效期文本）。
    * @param {object} entry 缓存条目。
-   * @param {boolean} reused 是否来自缓存。
-   * @param {boolean} degraded 是否属于「刷新失败但旧凭证仍可用」。
-   * @returns {object} 对外结果。
+   * @param {boolean} reused 是否复用了已有票据。
+   * @param {boolean} degraded 是否用的是一张未能刷新的旧票据。
+   * @returns {object} 票据视图。
    */
   function present(entry, reused, degraded) {
     return {
@@ -177,29 +162,23 @@ export function createCapabilityClient(options) {
       degraded: degraded === true
     }
   }
-
   /**
-   * 缓存键：场景与 scope 组合。
+   * 缓存键：场景加 scope 集合。票据按场景绑定，换场景必须换票。
    * @param {string} scene 场景名。
-   * @param {string[]} scopes 已归一化的 scope。
-   * @returns {string} 键。
+   * @param {string[]} scopes 归一化后的 scope 清单。
+   * @returns {string} 缓存键。
    */
   function keyOf(scene, scopes) {
     return scene + '|' + scopes.join(',')
   }
-
   /**
-   * 确保拿到一张可用凭证（必要时刷新）。
-   *
-   * 参数:
-   *   scopes: 本次取数需要的能力域列表，通常取 Profile 里该工具的 authz.scope。
-   *   scene: 凭证绑定的场景名，必须与 Profile 的场景一致。
-   *
-   * 返回:
-   *   { token, expiresAtMs, expiresAtText, scopes, scene, reused, degraded }。
+   * 取一张可用票据：命中窗口内复用，过期前 60 秒换票，换票失败按旧票据降级。
    *
    * 异常:
-   *   CapabilityTokenError: 无法签发且没有仍可用的旧凭证。
+   * CapabilityTokenError: 旧票据也已过期且新票据没签下来。
+   * @param {string[]} scopes 本次取数需要的 scope 清单。
+   * @param {string} scene 场景名。
+   * @returns {Promise<object>} { token, expiresAtText, reused, degraded }。
    */
   async function ensureToken(scopes, scene) {
     const wanted = normalizeScopes(scopes)
@@ -215,14 +194,12 @@ export function createCapabilityClient(options) {
         '签发能力凭证需要场景名：凭证必须绑定场景，否则无法在 Provider 侧做数据级 ACL。'
       )
     }
-
     const key = keyOf(sceneName, wanted)
     const nowMs = clock()
     const cached = cache.get(key)
     if (cached !== undefined && nowMs < cached.expiresAtMs - refreshSkewMs) {
       return present(cached, true, false)
     }
-
     try {
       const headers = {}
       if (grantedScopes.length > 0) {
@@ -285,30 +262,17 @@ export function createCapabilityClient(options) {
       )
     }
   }
-
   return {
     ensureToken,
-    /**
-     * 只看缓存，不发请求（诊断与测试用）。
-     * @param {string[]} scopes scope 列表。
-     * @param {string} scene 场景名。
-     * @returns {object|null} 缓存条目副本。
-     */
     peek(scopes, scene) {
       const wanted = normalizeScopes(scopes)
       const entry = cache.get(keyOf(scene, wanted))
       return entry === undefined ? null : present(entry, true, false)
     },
-    /**
-     * 丢掉一张缓存凭证（例如取数返回 401 后强制换票）。
-     * @param {string[]} scopes scope 列表。
-     * @param {string} scene 场景名。
-     * @returns {void}
-     */
     invalidate(scopes, scene) {
       cache.delete(keyOf(scene, normalizeScopes(scopes)))
     },
-    /** 缓存条数（诊断用）。 */
+    /** 票据缓存条数，供测试与诊断用。 */
     size: () => cache.size
   }
 }

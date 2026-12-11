@@ -130,3 +130,31 @@
 | 工具结果形态 | `tool_result.content` 是数组还是字符串（本项目踩过：只按字符串取长度会显示成 0） |
 | Skill 正文注入 | Python 宿主是否也接受「注入到 system prompt」这种形态 |
 | 账本时间戳 | Python 的微秒精度与 JS 是否一致 |
+
+---
+
+## 实施中发现的偏离与缺口（S1 改造期间记录）
+
+### 偏离 1：场景解析暂留适配器
+
+DSH 适配器改造后，`runtime/src` 里仍有一处真实的 Profile 字段读取：`scene-resolver.js:206` 的 `profile.intent_rules`（收敛在 `rulesOfProfile()` 一个函数里）。
+
+**为什么接受**：场景解析不在 SDK 范围（`REFACTOR-PLAN.md` §1.3 明确「不动」），而 `turn-profile-memory` 的三条断言要求「按意图规则切场景 / 零命中沿用上一轮 / 切换后零命中沿用新场景」。删掉规则来源就是削弱断言。
+
+**后续**：场景解析应在下一轮下沉到 SDK，届时该处归零。这不是妥协的终点，只是顺序。
+
+（同文件另有 3 处 `intent_rules` 是账本 `resolved_by` 的取值 `'intent_rules'` 与注释，不是字段读取。）
+
+### 缺口 1：cliTools[].argsTemplate 只支持字符串形态
+
+SDK 的接入计划里，`cliTools[].argsTemplate` 当前只接字符串。Profile 若用数组形态声明命令模板，会被降级成空模板。
+
+**当前无实际影响**：仓库里没有 cli 通道的 Provider（metric / ontology / rag 是 mcp，openviking 是 skill）。
+
+**将来要放开**：出现 cli Provider 且用数组模板时，需要 SDK 侧同时放开类型与展开逻辑，并补契约用例。
+
+### 缺口 2：runtime-verify 依赖本机 profile 安装
+
+`make runtime-verify` 会先跑 `runtime-dump`，它要求 `.cep-runtime/` 里已存在 `cep-runtime` profile（需先 `make runtime-install`）。CI 与干净环境下这一步会失败，与代码改动无关。
+
+**影响**：`make runtime-test`（113 条）已覆盖逻辑，`runtime-verify` 只多一层装配断言。CI 里本来就跳过 `runtime-check` / `runtime-smoke`，同属需要本机 DSH 的类别。

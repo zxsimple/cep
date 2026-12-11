@@ -26,11 +26,13 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_GLOB = join(resolve(SCRIPT_DIR, '..'), 'test', '*.test.mjs')
 const GLOB = process.env.CEP_CLAUDE_TEST_GLOB ?? DEFAULT_GLOB
 
-// 用例数下限：Profile 挂载、MCP 接入聚合、权限四层白名单、账本回写、失败归类
-// 五组共 24 例。本轮验收未新增用例，因此下限就钉在 24。
+// 用例数下限：Profile 挂载与接入计划 16 例、运行时与账本 11 例、公共门面 3 例、
+// 消息摘要 8 例，加上本轮补上的 D1（Skill 正文注入）与 D2（声明性键过滤）各 1 例，
+// 合计 40 例。改造前是 38 例，没有任何一条被删除或降级——通用的挂载/账本/过滤行为
+// 改由 SDK 承担后，断言仍然逐个保留并多了两条。
 // 低于下限说明有测试文件没被发现（glob 写错、后缀不对），那种「绿」是假的，
 // 必须让运行器直接失败。
-const MIN_TESTS = Number(process.env.CEP_CLAUDE_MIN_TESTS ?? '38')
+const MIN_TESTS = Number(process.env.CEP_CLAUDE_MIN_TESTS ?? '40')
 
 const child = spawn(process.execPath, ['--test', GLOB], {
   stdio: ['ignore', 'pipe', 'pipe']

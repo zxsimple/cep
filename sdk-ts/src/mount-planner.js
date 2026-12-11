@@ -194,7 +194,19 @@ export function normalizeMcpServer(channelConfig, settings) {
         { toolName }
       )
     }
-    return { transport: 'http', url }
+    // http 的 headers 必须一起带出来。否则带鉴权的 MCP 端点会在计划层丢掉
+    // Authorization 之类的请求头，连接被拒却看不出是计划丢了东西还是端点配错了。
+    // 只收字符串值的键：非字符串（数字、对象、null）塞进请求头只会在发送时才炸，
+    // 那时已经离配置很远，排查成本高。
+    const rawHeaders = isPlainObject(channelConfig.headers) ? channelConfig.headers : null
+    if (rawHeaders === null) return { transport: 'http', url }
+    const headers = {}
+    for (const key of Object.keys(rawHeaders).sort()) {
+      const value = rawHeaders[key]
+      if (typeof value === 'string') headers[key] = value
+    }
+    if (Object.keys(headers).length === 0) return { transport: 'http', url }
+    return { transport: 'http', url, headers }
   }
 
   const command = typeof channelConfig.command === 'string' ? channelConfig.command.trim() : ''

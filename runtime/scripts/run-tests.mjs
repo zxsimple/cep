@@ -11,13 +11,13 @@
 import { spawn } from 'node:child_process';
 
 const GLOB = process.env.CEP_TEST_GLOB ?? 'test/*.test.mjs';
-// 用例数下限：改造后新增了 Profile、场景解析、Provider 直连、本地账本四组用例，
-// 基线从 41 抬到 49。本轮又新增了「按通道接入」一组（mcp / cli / skill 三通道、
-// 连接复用、崩溃恢复、参数拼接、错误包装），基线抬到 103。
-// 验收轮补了 cli 通道的执行期与配置期边界（超时掐进程、字符串模板、占位符序列化、
-// 未知占位符报错、接入描述最小合法集），基线抬到 110。
-// 低于下限说明有测试文件没被发现（glob 写错、后缀不对），那种「绿」是假的，
-// 必须让运行器直接失败。
+// 用例数下限：本轮把 runtime 改成薄适配器，用例分布随之变化，但总数一条不丢：
+//   cep-context 13、spec-switch 4、turn-profile-memory 6（宿主接线，原地）
+//   offline-profile 6、profile-client 9、provider-client 9、manifest-ledger 10（改指 SDK 或新门面）
+//   cep-client 20、scene-resolver 10（模块仍在，原地）
+//   channels 5（apply 装配）+ channels-sdk 21（通道执行器，直接测 sdk-ts）= 原 26 条
+// 合计仍是 113。下限写实际数而不是历史最高值：低于它说明有测试文件没被 glob 发现
+// （写错前缀、后缀不对），那种「绿」是假的，必须让运行器直接失败。
 const MIN_TESTS = Number(process.env.CEP_MIN_TESTS ?? '113');
 
 const child = spawn(

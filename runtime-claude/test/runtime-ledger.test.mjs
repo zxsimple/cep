@@ -176,7 +176,8 @@ function makeRuntime(temp, profile, queryStub) {
     profileClient: stub.client,
     claudeHome: temp.dir,
     queryImpl: queryStub.queryImpl,
-    now: () => Date.parse('2026-12-08T18:04:00+08:00')
+    // 时钟带毫秒：账本 ts 的微秒位要有非零值可观察（DECISIONS D6）。
+    now: () => Date.parse('2026-12-08T18:04:00.123+08:00')
   })
   return { runtime, profileClient: stub.client, hits: stub.hits }
 }
@@ -382,7 +383,13 @@ test('用例 18：账本写入格式与线上 Manifest 一致，摘要可复算'
     assert.equal(record.decisions.mount.servers[0], 'metric_platform')
     assert.match(record.hash, /^sha256:[0-9a-f]{64}$/)
     assert.equal(record.hash, contentDigest(record), '摘要必须可复算：先剔除 hash 与 ts 再算')
-    assert.match(record.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/)
+    // DECISIONS D6：账本 ts 精度到微秒（审计凭证不能同秒并列）。这里的测试时钟刻意
+    // 带毫秒，否则微秒位恒为零、格式退化成秒也看不出来。
+    assert.match(record.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+08:00$/)
+    assert.ok(
+      record.ts.startsWith('2026-12-08T18:04:00.123'),
+      '毫秒位必须被保留到微秒，实际：' + record.ts
+    )
     assert.ok(report.ledgerPath.includes('2026-12-08'), '账本按 +08:00 的日期分目录')
     assert.ok(report.ledgerPath.endsWith(record.manifest_id + '.jsonl'), '文件名就是 manifest_id')
   } finally {

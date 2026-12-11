@@ -48,7 +48,8 @@ import {
   filterArguments,
   stripDeclarativeKeys,
   buildAllowlist,
-  buildLedgerRecord
+  buildLedgerRecord,
+  validateProfile
 } from '../src/index.js'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -74,7 +75,12 @@ const TARGETS = {
   filterArguments: (input) => filterArguments(input.inputSchema, input.constraints),
   stripDeclarativeKeys: (input) => stripDeclarativeKeys(input.constraints),
   buildAllowlist: (input) => ({ allowedTools: buildAllowlist(input.plan) }),
-  buildLedgerRecord: (input) => buildLedgerRecord(input)
+  buildLedgerRecord: (input) => buildLedgerRecord(input),
+  // 校验类函数没有返回值，成功时用 ok:true 表达。失败走统一的 error 断言。
+  validateProfile: (input) => {
+    validateProfile(input.profile, input.scene === undefined ? 'timeliness-analysis' : input.scene)
+    return { ok: true }
+  }
 }
 
 /** 命令行参数解析结果。 */

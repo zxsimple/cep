@@ -1,0 +1,100 @@
+{
+  "group": "profile-validation",
+  "description": "Profile 形态校验：数组类字段类型不对时必须拒绝启动，不能带着空工具集跑起来",
+  "target": "validateProfile",
+  "howToRun": "运行 validateProfile(input.profile, input.scene)，成功返回 {ok:true}，失败抛 ProfileSchemaError",
+  "cases": [
+    {
+      "id": "valid-profile-passes",
+      "description": "形态完整的 Profile 通过校验，返回 ok:true。这是对照组：没有它，后面几条「必须拒绝」的用例可能被一个恒抛错的实现全部满足。",
+      "input": {
+        "scene": "timeliness-analysis",
+        "profile": {
+          "schema_version": 1,
+          "profile_name": "timeliness-analysis",
+          "stable_sections": [],
+          "tools": [],
+          "providers": [],
+          "intent_rules": []
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "id": "tools-not-array-rejected",
+      "description": "tools 是对象而不是数组时必须拒绝。遍历对象会抛 TypeError，而这个错发生在挂载期深处，表现是「工具一个都没有」而看不出是类型问题。",
+      "input": {
+        "scene": "timeliness-analysis",
+        "profile": {
+          "schema_version": 1,
+          "profile_name": "timeliness-analysis",
+          "tools": {
+            "query_metric": {}
+          }
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ProfileSchemaError",
+          "messageIncludes": [
+            "tools",
+            "数组"
+          ]
+        }
+      }
+    },
+    {
+      "id": "stable-sections-not-array-rejected",
+      "description": "stable_sections 类型不对必须拒绝：它不是数组时角色约束会整段丢失，模型按通用行为作答，而日志里没有任何异常。",
+      "input": {
+        "scene": "timeliness-analysis",
+        "profile": {
+          "schema_version": 1,
+          "stable_sections": "你是时效分析助手。"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ProfileSchemaError",
+          "messageIncludes": [
+            "stable_sections",
+            "数组"
+          ]
+        }
+      }
+    },
+    {
+      "id": "absent-array-fields-tolerated",
+      "description": "数组类字段缺失时放行（只在出现且类型不对时才拒绝）。缺失是合法的「没配」，不是错误；把缺失也判错会让极简 Profile 无法使用。",
+      "input": {
+        "scene": "timeliness-analysis",
+        "profile": {
+          "schema_version": 1
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "id": "unknown-schema-version-rejected",
+      "description": "schema_version 不认识时必须拒绝。字段都还在、含义已经变了，照旧解释会得到一份读得通但算错的配置。",
+      "input": {
+        "scene": "timeliness-analysis",
+        "profile": {
+          "schema_version": 99
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ProfileSchemaError",
+          "messageIncludes": [
+            "schema_version"
+          ]
+        }
+      }
+    }
+  ]
+}
