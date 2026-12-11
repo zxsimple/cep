@@ -1,0 +1,455 @@
+{
+  "group": "argument-merge",
+  "description": "锁住参数合并的优先级与 {task} 替换语义：channel_config.default_arguments < tool.argument_defaults < 本轮调用方参数；{task} 只替换默认参数的字符串值且替换全部出现处，任务文本为空时保留字面量并通过调用方 warnings 数组告警（返回值仍是 args）。buildMountPlan 产出的 toolArguments 一律保留 {task}。",
+  "target": "mergeToolArguments",
+  "howToRun": "运行 mergeToolArguments(tool, callArgs, ctx)，比对 expect 里的键",
+  "baseProfile": {
+    "schema_version": 1,
+    "profile_name": "timeliness-analysis",
+    "spec_version": "1.0.0",
+    "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+    "stable_sections": [
+      {
+        "section": "role_and_constraints",
+        "content": "你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。",
+        "source": "prompt://cep/stable/role_and_constraints"
+      }
+    ],
+    "tools": [],
+    "providers": [],
+    "debug_fetch_endpoint": null
+  },
+  "cases": [
+    {
+      "id": "caller-wins-over-default",
+      "description": "本轮调用方参数与 argument_defaults 冲突时，本轮参数优先（domain 取 logistics/global，而不是 Profile 里的 logistics/sc）：场景默认只是缺省，不是强制。",
+      "input": {
+        "tool": {
+          "name": "query_ontology",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ],
+            "default_arguments": {
+              "domain": "logistics/base",
+              "max_results": 3
+            }
+          },
+          "argument_defaults": {
+            "domain": "logistics/sc"
+          }
+        },
+        "callArgs": {
+          "domain": "logistics/global"
+        },
+        "ctx": {
+          "task": "查询华南转运时效"
+        }
+      },
+      "expect": {
+        "args": {
+          "domain": "logistics/global",
+          "max_results": 3
+        },
+        "warnings": []
+      }
+    },
+    {
+      "id": "argument-defaults-win-over-channel-defaults",
+      "description": "合并优先级：channel_config.default_arguments < tool.argument_defaults < 本轮调用方参数。domain 取 argument_defaults 的 logistics/sc，max_results 由 channel 默认补齐（3）。",
+      "input": {
+        "tool": {
+          "name": "query_ontology",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ],
+            "default_arguments": {
+              "domain": "logistics/base",
+              "max_results": 3
+            }
+          },
+          "argument_defaults": {
+            "domain": "logistics/sc"
+          }
+        },
+        "callArgs": {},
+        "ctx": {
+          "task": "查询华南转运时效"
+        }
+      },
+      "expect": {
+        "args": {
+          "domain": "logistics/sc",
+          "max_results": 3
+        },
+        "warnings": []
+      }
+    },
+    {
+      "id": "task-placeholder-replaced",
+      "description": "{task} 必须替换成本轮任务全文（整值替换）：不替换会把字面量 {task} 当检索词发给服务端，检索结果为空而没人会怀疑是占位符没展开。",
+      "input": {
+        "tool": {
+          "name": "search_kb",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ]
+          },
+          "argument_defaults": {
+            "query": "{task}",
+            "max_results": 5
+          }
+        },
+        "callArgs": {},
+        "ctx": {
+          "task": "华南区域转运时效下降"
+        }
+      },
+      "expect": {
+        "args": {
+          "query": "华南区域转运时效下降",
+          "max_results": 5
+        },
+        "warnings": []
+      }
+    },
+    {
+      "id": "task-placeholder-embedded",
+      "description": "{task} 出现在字符串中间时必须全部替换（split/join 语义，替换所有出现处），不是只换第一处。",
+      "input": {
+        "tool": {
+          "name": "search_kb",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ]
+          },
+          "argument_defaults": {
+            "query": "SOP：{task}；案例：{task}"
+          }
+        },
+        "callArgs": {},
+        "ctx": {
+          "task": "异常滞留"
+        }
+      },
+      "expect": {
+        "args": {
+          "query": "SOP：异常滞留；案例：异常滞留"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "id": "task-empty-keeps-literal-and-warns",
+      "description": "本轮任务文本为空时必须保留字面量 {task} 并产生告警，不能替换成空串：空串会让检索变成全库扫描，比失败更难发现。",
+      "input": {
+        "tool": {
+          "name": "search_kb",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ]
+          },
+          "argument_defaults": {
+            "query": "{task}",
+            "max_results": 5
+          }
+        },
+        "callArgs": {},
+        "ctx": {
+          "task": ""
+        }
+      },
+      "expect": {
+        "args": {
+          "query": "{task}",
+          "max_results": 5
+        },
+        "warnings": [
+          "工具 search_kb 的默认参数 query 含 {task} 占位符，但本轮没有任务文本可替换，将原样发出。"
+        ]
+      }
+    },
+    {
+      "id": "task-missing-from-ctx",
+      "description": "ctx 里根本没有 task 字段时，按「没有任务文本」处理：保留字面量并告警，不得抛错（调用方可能还没有任务文本）。",
+      "input": {
+        "tool": {
+          "name": "search_kb",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ]
+          },
+          "argument_defaults": {
+            "query": "{task}",
+            "max_results": 5
+          }
+        },
+        "callArgs": {},
+        "ctx": {}
+      },
+      "expect": {
+        "args": {
+          "query": "{task}",
+          "max_results": 5
+        },
+        "warnings": [
+          "工具 search_kb 的默认参数 query 含 {task} 占位符，但本轮没有任务文本可替换，将原样发出。"
+        ]
+      }
+    },
+    {
+      "id": "no-defaults-copies-call-args",
+      "description": "没有任何默认参数时，结果必须等于本轮调用方参数（不得丢键、不得补空值）。",
+      "input": {
+        "tool": {
+          "name": "query_metric",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ]
+          }
+        },
+        "callArgs": {
+          "measure": "转运时效",
+          "definition_version": "v2.3"
+        },
+        "ctx": {
+          "task": "查询"
+        }
+      },
+      "expect": {
+        "args": {
+          "measure": "转运时效",
+          "definition_version": "v2.3"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "id": "non-string-values-passthrough",
+      "description": "非字符串默认值（数字、布尔）必须原样保留，不做类型转换、不参与 {task} 替换。",
+      "input": {
+        "tool": {
+          "name": "search_kb",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ]
+          },
+          "argument_defaults": {
+            "max_results": 20,
+            "readonly": true,
+            "query": "{task}"
+          }
+        },
+        "callArgs": {},
+        "ctx": {
+          "task": "SOP"
+        }
+      },
+      "expect": {
+        "args": {
+          "max_results": 20,
+          "readonly": true,
+          "query": "SOP"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "id": "caller-extra-key-added",
+      "description": "本轮参数里多出的键必须保留（合并是「默认 + 覆盖」，不做白名单裁剪——裁剪是 filterArguments 的职责）。",
+      "input": {
+        "tool": {
+          "name": "query_ontology",
+          "channel": "mcp",
+          "channel_config": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "x.js"
+            ],
+            "default_arguments": {
+              "domain": "logistics/base",
+              "max_results": 3
+            }
+          },
+          "argument_defaults": {
+            "domain": "logistics/sc"
+          }
+        },
+        "callArgs": {
+          "extra": "kept"
+        },
+        "ctx": {
+          "task": "查询"
+        }
+      },
+      "expect": {
+        "args": {
+          "domain": "logistics/sc",
+          "max_results": 3,
+          "extra": "kept"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "id": "plan-tool-arguments-keep-task-placeholder",
+      "target": "buildMountPlan",
+      "description": "buildMountPlan 产出的 toolArguments 必须保留字面量 {task}（替换需要本轮任务文本，属于调用期）；同时只有非空默认参数才产生条目，没有默认参数的工具不得出现空对象。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "search_kb",
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "检索 KM/RAG 的 SOP 与历史案例。",
+              "constraints": {
+                "max_results": 5,
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "rag:read:kb",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "query": "{task}"
+              }
+            },
+            {
+              "name": "query_ontology",
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询业务实体与关系（本体平台）。",
+              "constraints": {
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "ontology:read:logistics",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "domain": "logistics/sc"
+              }
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "toolArguments": {
+          "search_kb": {
+            "query": "{task}"
+          },
+          "query_ontology": {
+            "domain": "logistics/sc"
+          }
+        }
+      }
+    }
+  ]
+}

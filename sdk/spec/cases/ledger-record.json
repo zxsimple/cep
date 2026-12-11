@@ -1,0 +1,1042 @@
+{
+  "group": "ledger-record",
+  "description": "锁住账本记录的字段与摘要计算：字段名与线上 Manifest 逐字段一致；hash 覆盖除 hash 与 ts 外的全部字段（规范化 JSON 的 sha256）；非 success 必须带 error；预算字段必填；时间由调用方以毫秒时间戳注入，ts 固定 +08:00 偏移（不依赖机器时区）。",
+  "target": "buildLedgerRecord",
+  "howToRun": "运行 buildLedgerRecord(input)，比对 expect 里的键",
+  "cases": [
+    {
+      "id": "success-basic",
+      "description": "成功记录的完整字段与摘要：manifest_id / bundle_id / spec_version / profile / principal_ref / resolved_by / preloaded / tools_supplied / decisions / conflicts / dropped / budget_declared / runtime_usage / latency_ms / outcome / error / hash / ts。hash 是「除 hash 与 ts 之外全部字段」规范化 JSON 的 sha256（带 sha256: 前缀），ts 为 +08:00 偏移。",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.0.0",
+          "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role_and_constraints"
+            },
+            {
+              "section": "turn_template",
+              "content": "本次任务为时效分析请求。",
+              "source": ""
+            }
+          ],
+          "tools": [
+            {
+              "name": "query_metric",
+              "constraints": {
+                "measure": "转运时效"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              }
+            },
+            {
+              "name": "search_kb",
+              "constraints": null,
+              "authz": null
+            }
+          ],
+          "budget": {
+            "max_input": 12000,
+            "output_reserve": 3000,
+            "degrade_order": [
+              "optional_memory",
+              "important_case_summary",
+              42
+            ]
+          }
+        },
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-cep-runtime@sf",
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": null,
+            "authz": null
+          }
+        ],
+        "outcome": "success",
+        "manifestId": "manifest_01JCEPMANIFEST0000000001",
+        "bundleId": "bundle_01JCEPBUNDLE00000000001",
+        "nowMs": 1796726520000,
+        "latency": {
+          "resolve": 12.3456,
+          "route": 8.0006,
+          "build": 3.14159
+        }
+      },
+      "expect": {
+        "manifest_id": "manifest_01JCEPMANIFEST0000000001",
+        "bundle_id": "bundle_01JCEPBUNDLE00000000001",
+        "spec_version": "1.0.0",
+        "profile": "timeliness-analysis",
+        "principal_ref": "sub:u-cep-runtime@sf",
+        "resolved_by": "intent_rules",
+        "preloaded": [
+          {
+            "section": "role_and_constraints",
+            "source": "prompt://cep/stable/role_and_constraints",
+            "reason": "stable"
+          },
+          {
+            "section": "turn_template",
+            "source": null,
+            "reason": "stable"
+          }
+        ],
+        "tools_supplied": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": {},
+            "authz": {}
+          }
+        ],
+        "decisions": {},
+        "conflicts": [],
+        "dropped": [],
+        "budget_declared": {
+          "max_input": 12000,
+          "output_reserve": 3000,
+          "degrade_order": [
+            "optional_memory",
+            "important_case_summary"
+          ]
+        },
+        "runtime_usage": null,
+        "latency_ms": {
+          "resolve": 12.346,
+          "route": 8.001,
+          "build": 3.142,
+          "total": 23.489
+        },
+        "outcome": "success",
+        "error": null,
+        "hash": "sha256:046635c65ab32ef33e09369f028d853a7b96ec464930acda31aef4f3b5344888",
+        "ts": "2026-12-08T18:42:00+08:00"
+      }
+    },
+    {
+      "id": "hash-excludes-ts",
+      "description": "只改 nowMs（ts 变了）时 hash 必须不变：hash 是对内容的摘要，把落盘时刻算进摘要会让同一份内容在不同时刻得到不同 hash，比对就失去意义。",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.0.0",
+          "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role_and_constraints"
+            },
+            {
+              "section": "turn_template",
+              "content": "本次任务为时效分析请求。",
+              "source": ""
+            }
+          ],
+          "tools": [
+            {
+              "name": "query_metric",
+              "constraints": {
+                "measure": "转运时效"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              }
+            },
+            {
+              "name": "search_kb",
+              "constraints": null,
+              "authz": null
+            }
+          ],
+          "budget": {
+            "max_input": 12000,
+            "output_reserve": 3000,
+            "degrade_order": [
+              "optional_memory",
+              "important_case_summary",
+              42
+            ]
+          }
+        },
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-cep-runtime@sf",
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": null,
+            "authz": null
+          }
+        ],
+        "outcome": "success",
+        "manifestId": "manifest_01JCEPMANIFEST0000000001",
+        "bundleId": "bundle_01JCEPBUNDLE00000000001",
+        "nowMs": 1796726580000,
+        "latency": {
+          "resolve": 12.3456,
+          "route": 8.0006,
+          "build": 3.14159
+        }
+      },
+      "expect": {
+        "manifest_id": "manifest_01JCEPMANIFEST0000000001",
+        "bundle_id": "bundle_01JCEPBUNDLE00000000001",
+        "spec_version": "1.0.0",
+        "profile": "timeliness-analysis",
+        "principal_ref": "sub:u-cep-runtime@sf",
+        "resolved_by": "intent_rules",
+        "preloaded": [
+          {
+            "section": "role_and_constraints",
+            "source": "prompt://cep/stable/role_and_constraints",
+            "reason": "stable"
+          },
+          {
+            "section": "turn_template",
+            "source": null,
+            "reason": "stable"
+          }
+        ],
+        "tools_supplied": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": {},
+            "authz": {}
+          }
+        ],
+        "decisions": {},
+        "conflicts": [],
+        "dropped": [],
+        "budget_declared": {
+          "max_input": 12000,
+          "output_reserve": 3000,
+          "degrade_order": [
+            "optional_memory",
+            "important_case_summary"
+          ]
+        },
+        "runtime_usage": null,
+        "latency_ms": {
+          "resolve": 12.346,
+          "route": 8.001,
+          "build": 3.142,
+          "total": 23.489
+        },
+        "outcome": "success",
+        "error": null,
+        "hash": "sha256:046635c65ab32ef33e09369f028d853a7b96ec464930acda31aef4f3b5344888",
+        "ts": "2026-12-08T18:43:00+08:00"
+      }
+    },
+    {
+      "id": "degraded-with-error-and-mount-decisions",
+      "description": "非 success 记录必须带 error 对象；decisions.mount 如实记录 server、被合并的 Provider、用到的通道，decisions.turns 记录轮次统计，decisions.runtime 记录宿主标签；conflicts / dropped / runtime_usage 原样落账。",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.0.0",
+          "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role_and_constraints"
+            },
+            {
+              "section": "turn_template",
+              "content": "本次任务为时效分析请求。",
+              "source": ""
+            }
+          ],
+          "tools": [
+            {
+              "name": "query_metric",
+              "constraints": {
+                "measure": "转运时效"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              }
+            },
+            {
+              "name": "search_kb",
+              "constraints": null,
+              "authz": null
+            }
+          ],
+          "budget": {
+            "max_input": 12000,
+            "output_reserve": 3000,
+            "degrade_order": [
+              "optional_memory",
+              "important_case_summary",
+              42
+            ]
+          }
+        },
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-cep-runtime@sf",
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": null,
+            "authz": null
+          }
+        ],
+        "outcome": "degraded",
+        "manifestId": "manifest_01JCEPMANIFEST0000000001",
+        "bundleId": "bundle_01JCEPBUNDLE00000000001",
+        "nowMs": 1796726520000,
+        "latency": {
+          "resolve": 12.3456,
+          "route": 8.0006,
+          "build": 3.14159
+        },
+        "error": {
+          "code": "provider_unavailable",
+          "kind": "environment",
+          "message": "指标平台不可达，已降级为知识库证据"
+        },
+        "conflicts": [
+          {
+            "kind": "measure_conflict",
+            "detail": "v2.2 与 v2.3 口径冲突"
+          }
+        ],
+        "dropped": [
+          "optional_memory"
+        ],
+        "decisions": {
+          "mount": {
+            "servers": [
+              "metric_platform"
+            ],
+            "mergedProviders": [
+              "ontology",
+              "rag"
+            ],
+            "channels": [
+              "mcp",
+              "skill"
+            ]
+          }
+        },
+        "turns": {
+          "messages": 6,
+          "toolCalls": 3,
+          "toolResults": 3
+        },
+        "runtimeLabel": "claude-agent-sdk",
+        "usage": {
+          "input_tokens": 8123,
+          "output_tokens": 640
+        }
+      },
+      "expect": {
+        "manifest_id": "manifest_01JCEPMANIFEST0000000001",
+        "bundle_id": "bundle_01JCEPBUNDLE00000000001",
+        "spec_version": "1.0.0",
+        "profile": "timeliness-analysis",
+        "principal_ref": "sub:u-cep-runtime@sf",
+        "resolved_by": "intent_rules",
+        "preloaded": [
+          {
+            "section": "role_and_constraints",
+            "source": "prompt://cep/stable/role_and_constraints",
+            "reason": "stable"
+          },
+          {
+            "section": "turn_template",
+            "source": null,
+            "reason": "stable"
+          }
+        ],
+        "tools_supplied": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": {},
+            "authz": {}
+          }
+        ],
+        "decisions": {
+          "mount": {
+            "servers": [
+              "metric_platform"
+            ],
+            "mergedProviders": [
+              "ontology",
+              "rag"
+            ],
+            "channels": [
+              "mcp",
+              "skill"
+            ]
+          },
+          "turns": {
+            "messages": 6,
+            "tool_calls": 3,
+            "tool_results": 3
+          },
+          "runtime": "claude-agent-sdk"
+        },
+        "conflicts": [
+          {
+            "kind": "measure_conflict",
+            "detail": "v2.2 与 v2.3 口径冲突"
+          }
+        ],
+        "dropped": [
+          "optional_memory"
+        ],
+        "budget_declared": {
+          "max_input": 12000,
+          "output_reserve": 3000,
+          "degrade_order": [
+            "optional_memory",
+            "important_case_summary"
+          ]
+        },
+        "runtime_usage": {
+          "input_tokens": 8123,
+          "output_tokens": 640
+        },
+        "latency_ms": {
+          "resolve": 12.346,
+          "route": 8.001,
+          "build": 3.142,
+          "total": 23.489
+        },
+        "outcome": "degraded",
+        "error": {
+          "code": "provider_unavailable",
+          "kind": "environment",
+          "message": "指标平台不可达，已降级为知识库证据"
+        },
+        "hash": "sha256:a6b3822c34e53cec0e04cdd96199bcbb51e8430f9f2248b977cf5e248dce6aa6",
+        "ts": "2026-12-08T18:42:00+08:00"
+      }
+    },
+    {
+      "id": "blocked-requires-error",
+      "description": "outcome=blocked 必须带 error 对象，否则事后无法回答「为什么被拦截」。",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.0.0",
+          "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role_and_constraints"
+            },
+            {
+              "section": "turn_template",
+              "content": "本次任务为时效分析请求。",
+              "source": ""
+            }
+          ],
+          "tools": [
+            {
+              "name": "query_metric",
+              "constraints": {
+                "measure": "转运时效"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              }
+            },
+            {
+              "name": "search_kb",
+              "constraints": null,
+              "authz": null
+            }
+          ],
+          "budget": {
+            "max_input": 12000,
+            "output_reserve": 3000,
+            "degrade_order": [
+              "optional_memory",
+              "important_case_summary",
+              42
+            ]
+          }
+        },
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-cep-runtime@sf",
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": null,
+            "authz": null
+          }
+        ],
+        "outcome": "blocked",
+        "manifestId": "manifest_01JCEPMANIFEST0000000001",
+        "bundleId": "bundle_01JCEPBUNDLE00000000001",
+        "nowMs": 1796726520000,
+        "latency": {
+          "resolve": 12.3456,
+          "route": 8.0006,
+          "build": 3.14159
+        },
+        "error": {
+          "code": "authentication_failed",
+          "kind": "environment",
+          "message": "缺凭据：ANTHROPIC_API_KEY 未设置"
+        }
+      },
+      "expect": {
+        "manifest_id": "manifest_01JCEPMANIFEST0000000001",
+        "bundle_id": "bundle_01JCEPBUNDLE00000000001",
+        "spec_version": "1.0.0",
+        "profile": "timeliness-analysis",
+        "principal_ref": "sub:u-cep-runtime@sf",
+        "resolved_by": "intent_rules",
+        "preloaded": [
+          {
+            "section": "role_and_constraints",
+            "source": "prompt://cep/stable/role_and_constraints",
+            "reason": "stable"
+          },
+          {
+            "section": "turn_template",
+            "source": null,
+            "reason": "stable"
+          }
+        ],
+        "tools_supplied": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": {},
+            "authz": {}
+          }
+        ],
+        "decisions": {},
+        "conflicts": [],
+        "dropped": [],
+        "budget_declared": {
+          "max_input": 12000,
+          "output_reserve": 3000,
+          "degrade_order": [
+            "optional_memory",
+            "important_case_summary"
+          ]
+        },
+        "runtime_usage": null,
+        "latency_ms": {
+          "resolve": 12.346,
+          "route": 8.001,
+          "build": 3.142,
+          "total": 23.489
+        },
+        "outcome": "blocked",
+        "error": {
+          "code": "authentication_failed",
+          "kind": "environment",
+          "message": "缺凭据：ANTHROPIC_API_KEY 未设置"
+        },
+        "hash": "sha256:7cf50fac7abf82a900750b090f4ef5ff3aacb6efd9c159b0d417b455fbd69a28",
+        "ts": "2026-12-08T18:42:00+08:00"
+      }
+    },
+    {
+      "id": "non-success-without-error",
+      "description": "非 success 却没有 error 时必须抛 TypeError，宁可不写也不要写一条自相矛盾的记录。",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.0.0",
+          "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role_and_constraints"
+            },
+            {
+              "section": "turn_template",
+              "content": "本次任务为时效分析请求。",
+              "source": ""
+            }
+          ],
+          "tools": [
+            {
+              "name": "query_metric",
+              "constraints": {
+                "measure": "转运时效"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              }
+            },
+            {
+              "name": "search_kb",
+              "constraints": null,
+              "authz": null
+            }
+          ],
+          "budget": {
+            "max_input": 12000,
+            "output_reserve": 3000,
+            "degrade_order": [
+              "optional_memory",
+              "important_case_summary",
+              42
+            ]
+          }
+        },
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-cep-runtime@sf",
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": null,
+            "authz": null
+          }
+        ],
+        "outcome": "degraded",
+        "manifestId": "manifest_01JCEPMANIFEST0000000001",
+        "bundleId": "bundle_01JCEPBUNDLE00000000001",
+        "nowMs": 1796726520000,
+        "latency": {
+          "resolve": 12.3456,
+          "route": 8.0006,
+          "build": 3.14159
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "TypeError",
+          "messageIncludes": [
+            "必须给出 error"
+          ]
+        }
+      }
+    },
+    {
+      "id": "unknown-outcome-rejected",
+      "description": "outcome 只认 success / degraded / blocked，其它取值必须抛 TypeError 并在信息里列出合法词表：账本词表与服务端 Manifest 必须逐字段一致。",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.0.0",
+          "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role_and_constraints"
+            },
+            {
+              "section": "turn_template",
+              "content": "本次任务为时效分析请求。",
+              "source": ""
+            }
+          ],
+          "tools": [
+            {
+              "name": "query_metric",
+              "constraints": {
+                "measure": "转运时效"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              }
+            },
+            {
+              "name": "search_kb",
+              "constraints": null,
+              "authz": null
+            }
+          ],
+          "budget": {
+            "max_input": 12000,
+            "output_reserve": 3000,
+            "degrade_order": [
+              "optional_memory",
+              "important_case_summary",
+              42
+            ]
+          }
+        },
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-cep-runtime@sf",
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": null,
+            "authz": null
+          }
+        ],
+        "outcome": "partial",
+        "manifestId": "manifest_01JCEPMANIFEST0000000001",
+        "bundleId": "bundle_01JCEPBUNDLE00000000001",
+        "nowMs": 1796726520000,
+        "latency": {
+          "resolve": 12.3456,
+          "route": 8.0006,
+          "build": 3.14159
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "TypeError",
+          "messageIncludes": [
+            "success",
+            "degraded",
+            "blocked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "missing-budget-rejected",
+      "description": "Profile 缺 budget.max_input / output_reserve 时必须抛 TypeError：预算字段是账本必填项。",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.0.0",
+          "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role_and_constraints"
+            },
+            {
+              "section": "turn_template",
+              "content": "本次任务为时效分析请求。",
+              "source": ""
+            }
+          ],
+          "tools": [
+            {
+              "name": "query_metric",
+              "constraints": {
+                "measure": "转运时效"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              }
+            },
+            {
+              "name": "search_kb",
+              "constraints": null,
+              "authz": null
+            }
+          ]
+        },
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-cep-runtime@sf",
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": null,
+            "authz": null
+          }
+        ],
+        "outcome": "success",
+        "manifestId": "manifest_01JCEPMANIFEST0000000001",
+        "bundleId": "bundle_01JCEPBUNDLE00000000001",
+        "nowMs": 1796726520000,
+        "latency": {
+          "resolve": 12.3456,
+          "route": 8.0006,
+          "build": 3.14159
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "TypeError",
+          "messageIncludes": [
+            "budget"
+          ]
+        }
+      }
+    },
+    {
+      "id": "missing-profile-rejected",
+      "description": "没有 Profile 时必须抛 TypeError：spec_version 与 budget 都取自它，凭空造一条记录等于伪造证据。",
+      "input": {
+        "profile": null,
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-cep-runtime@sf",
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "query_metric",
+            "constraints": {
+              "measure": "转运时效",
+              "definition_version": "v2.3"
+            },
+            "authz": {
+              "scope": "metric:read:sc",
+              "readonly": true
+            }
+          },
+          {
+            "name": "search_kb",
+            "constraints": null,
+            "authz": null
+          }
+        ],
+        "outcome": "success",
+        "manifestId": "manifest_01JCEPMANIFEST0000000001",
+        "bundleId": "bundle_01JCEPBUNDLE00000000001",
+        "nowMs": 1796726520000,
+        "latency": {
+          "resolve": 12.3456,
+          "route": 8.0006,
+          "build": 3.14159
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "TypeError",
+          "messageIncludes": [
+            "Profile"
+          ]
+        }
+      }
+    },
+    {
+      "id": "defaults-for-optional-fields",
+      "description": "未给出 scene / principal / resolvedBy / latency 时：profile 取 profile_name、principal_ref 取 unknown、resolved_by 取 agent_default、各分项耗时取 0（total 也是 0）；preloaded 的空 source 必须落成 null 而不是空串。",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.0.0",
+          "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role_and_constraints"
+            },
+            {
+              "section": "turn_template",
+              "content": "本次任务为时效分析请求。",
+              "source": ""
+            }
+          ],
+          "tools": [
+            {
+              "name": "query_metric",
+              "constraints": {
+                "measure": "转运时效"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              }
+            },
+            {
+              "name": "search_kb",
+              "constraints": null,
+              "authz": null
+            }
+          ],
+          "budget": {
+            "max_input": 12000,
+            "output_reserve": 3000,
+            "degrade_order": [
+              "optional_memory",
+              "important_case_summary",
+              42
+            ]
+          }
+        },
+        "outcome": "success",
+        "manifestId": "manifest_01JCEPMANIFEST0000000002",
+        "bundleId": "bundle_01JCEPBUNDLE00000000002",
+        "nowMs": 1796726520000,
+        "latency": {}
+      },
+      "expect": {
+        "manifest_id": "manifest_01JCEPMANIFEST0000000002",
+        "bundle_id": "bundle_01JCEPBUNDLE00000000002",
+        "spec_version": "1.0.0",
+        "profile": "timeliness-analysis",
+        "principal_ref": "unknown",
+        "resolved_by": "agent_default",
+        "preloaded": [
+          {
+            "section": "role_and_constraints",
+            "source": "prompt://cep/stable/role_and_constraints",
+            "reason": "stable"
+          },
+          {
+            "section": "turn_template",
+            "source": null,
+            "reason": "stable"
+          }
+        ],
+        "tools_supplied": [],
+        "decisions": {},
+        "conflicts": [],
+        "dropped": [],
+        "budget_declared": {
+          "max_input": 12000,
+          "output_reserve": 3000,
+          "degrade_order": [
+            "optional_memory",
+            "important_case_summary"
+          ]
+        },
+        "runtime_usage": null,
+        "latency_ms": {
+          "resolve": 0,
+          "route": 0,
+          "build": 0,
+          "total": 0
+        },
+        "outcome": "success",
+        "error": null,
+        "hash": "sha256:34238f9920ac1aea5865efe2e193e3f1a0b4e5ee135860861ad6e00b293d97f4",
+        "ts": "2026-12-08T18:42:00+08:00"
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@cep/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CEP 核心契约的 TypeScript/JavaScript 实现：Profile 拉取、接入计划编译、参数合并与过滤、台账落账、解耦自检，以及通道执行器。",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./channels/mcp": "./src/channels/mcp.js",
+    "./channels/cli": "./src/channels/cli.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "cases": "node scripts/run-cases.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

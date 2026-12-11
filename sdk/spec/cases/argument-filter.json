@@ -1,0 +1,331 @@
+{
+  "group": "argument-filter",
+  "description": "锁住「按目标工具 inputSchema 过滤 constraints」的规则：只保留 properties 声明过的键，其余记入 dropped 并按字典序排序；三类键的处理是硬要求——工具入参保留、场景级口径清单（measures）剔除、声明性约束（require_source_uri / valid_from）剔除。",
+  "target": "filterArguments",
+  "howToRun": "运行 filterArguments(inputSchema, constraints)，比对 expect 里的键",
+  "cases": [
+    {
+      "id": "metric-three-kinds-filtered",
+      "description": "query_metric 的 constraints 混了三类键：工具入参（measure、definition_version）保留，场景级口径清单（measures）与声明性约束（require_source_uri、valid_from）必须剔除。MCP 的 inputSchema 是 additionalProperties:false，把后两类发过去会被判非法——这是第三方开发者实测卡住的坑。",
+      "input": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "measure": {
+              "type": "string",
+              "description": "指标名"
+            },
+            "definition_version": {
+              "type": "string",
+              "description": "口径版本"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "additionalProperties": false
+        },
+        "constraints": {
+          "require_source_uri": true,
+          "measures": [
+            {
+              "measure": "转运时效",
+              "definition_version": "v2.3",
+              "valid_from": "2026-11-01"
+            }
+          ],
+          "measure": "转运时效",
+          "definition_version": "v2.3",
+          "valid_from": "2026-11-01"
+        }
+      },
+      "expect": {
+        "args": {
+          "measure": "转运时效",
+          "definition_version": "v2.3"
+        },
+        "dropped": [
+          "measures",
+          "require_source_uri",
+          "valid_from"
+        ]
+      }
+    },
+    {
+      "id": "search-kb-filters",
+      "description": "search_kb：max_results 是入参保留，require_source_uri 与 measures 剔除；query 没出现在 constraints 里时不要凭空补（补参是 mergeToolArguments 的职责）。",
+      "input": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            },
+            "max_results": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        },
+        "constraints": {
+          "max_results": 5,
+          "require_source_uri": true,
+          "measures": [
+            {
+              "measure": "转运时效",
+              "definition_version": "v2.3",
+              "valid_from": "2026-11-01"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "args": {
+          "max_results": 5
+        },
+        "dropped": [
+          "measures",
+          "require_source_uri"
+        ]
+      }
+    },
+    {
+      "id": "ontology-domain-kept",
+      "description": "query_ontology：domain 是入参，保留；只有 measures 被剔除。",
+      "input": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "domain": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "domain"
+          ],
+          "additionalProperties": false
+        },
+        "constraints": {
+          "domain": "logistics/sc",
+          "measures": [
+            {
+              "measure": "转运时效",
+              "definition_version": "v2.3",
+              "valid_from": "2026-11-01"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "args": {
+          "domain": "logistics/sc"
+        },
+        "dropped": [
+          "measures"
+        ]
+      }
+    },
+    {
+      "id": "unknown-argument-dropped",
+      "description": "constraints 里出现 inputSchema 未声明的键（domain 发给 query_metric）必须丢弃并记入 dropped：服务端会因 additionalProperties:false 判非法，而错误信息只会说参数不合法。",
+      "input": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "measure": {
+              "type": "string",
+              "description": "指标名"
+            },
+            "definition_version": {
+              "type": "string",
+              "description": "口径版本"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "additionalProperties": false
+        },
+        "constraints": {
+          "measure": "转运时效",
+          "domain": "logistics/sc"
+        }
+      },
+      "expect": {
+        "args": {
+          "measure": "转运时效"
+        },
+        "dropped": [
+          "domain"
+        ]
+      }
+    },
+    {
+      "id": "schema-without-properties-keeps-all",
+      "description": "inputSchema 没有 properties 声明时不做裁剪（没有可比对的声明，裁剪等于猜），dropped 为空。",
+      "input": {
+        "inputSchema": {
+          "type": "object"
+        },
+        "constraints": {
+          "measure": "转运时效",
+          "anything": 1
+        }
+      },
+      "expect": {
+        "args": {
+          "measure": "转运时效",
+          "anything": 1
+        },
+        "dropped": []
+      }
+    },
+    {
+      "id": "null-schema-keeps-all",
+      "description": "inputSchema 为 null 时同样不裁剪（例如工具定义还没取到），dropped 为空。",
+      "input": {
+        "inputSchema": null,
+        "constraints": {
+          "measure": "转运时效"
+        }
+      },
+      "expect": {
+        "args": {
+          "measure": "转运时效"
+        },
+        "dropped": []
+      }
+    },
+    {
+      "id": "empty-constraints",
+      "description": "constraints 为空对象时必须返回 {args:{}, dropped:[]}，不得抛错。",
+      "input": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "measure": {
+              "type": "string",
+              "description": "指标名"
+            },
+            "definition_version": {
+              "type": "string",
+              "description": "口径版本"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "additionalProperties": false
+        },
+        "constraints": {}
+      },
+      "expect": {
+        "args": {},
+        "dropped": []
+      }
+    },
+    {
+      "id": "additional-properties-true-still-filters",
+      "description": "即使 inputSchema 声明 additionalProperties:true，也必须按 properties 裁剪：工具参数只认 properties 里的键，未声明的键没有描述也没有类型，发过去只会得到不可解释的服务端行为。这是刻意选择的保守方向。",
+      "input": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "measure": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "constraints": {
+          "measure": "转运时效",
+          "extra": "x"
+        }
+      },
+      "expect": {
+        "args": {
+          "measure": "转运时效"
+        },
+        "dropped": [
+          "extra"
+        ]
+      }
+    },
+    {
+      "id": "dropped-sorted",
+      "description": "dropped 必须按字典序升序输出（不是 constraints 的书写顺序）：两种语言的遍历顺序不同，排序是让结果逐字段可比较的最低成本做法。",
+      "input": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "measure": {
+              "type": "string",
+              "description": "指标名"
+            },
+            "definition_version": {
+              "type": "string",
+              "description": "口径版本"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "additionalProperties": false
+        },
+        "constraints": {
+          "require_source_uri": true,
+          "measures": [],
+          "valid_from": "2026-11-01",
+          "definition_version": "v2.3"
+        }
+      },
+      "expect": {
+        "args": {
+          "definition_version": "v2.3"
+        },
+        "dropped": [
+          "measures",
+          "require_source_uri",
+          "valid_from"
+        ]
+      }
+    },
+    {
+      "id": "null-value-preserved",
+      "description": "入参值为 null 时保留（null 可能表示「显式置空」），只有未声明的键才丢弃。",
+      "input": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "measure": {
+              "type": "string",
+              "description": "指标名"
+            },
+            "definition_version": {
+              "type": "string",
+              "description": "口径版本"
+            }
+          },
+          "required": [
+            "measure"
+          ],
+          "additionalProperties": false
+        },
+        "constraints": {
+          "measure": null
+        }
+      },
+      "expect": {
+        "args": {
+          "measure": null
+        },
+        "dropped": []
+      }
+    }
+  ]
+}

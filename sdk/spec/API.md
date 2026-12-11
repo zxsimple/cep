@@ -1,0 +1,557 @@
+# CEP SDK 核心契约（S0）
+
+    文档状态：契约冻结（v1.2 基线）
+    适用范围：sdk-ts（S1）、sdk-py（S2）与所有宿主适配器
+    配套文件：mount-plan.schema.json、cases/*.json
+
+## 0. 这份文档解决什么问题
+
+同一批「消费 Profile」的逻辑现在被写了两遍（runtime/ 与 runtime-claude/ 各一份），接第三个宿主还要再写第三遍。这轮改造把宿主无关的部分抽成 SDK，宿主只写 100~200 行适配器。
+
+但只要核心有 TS 与 Python 两份实现，就一定会有漂移：一侧改了合并顺序、另一侧没改，行为差异不会报错，只会得到「同一份配置在两个宿主里表现不同」这种最难查的问题。
+
+因此本目录只做一件事：**把核心行为固化成语言无关的契约**。
+
+    Profile（CEP 下发）
+        │  buildMountPlan（纯函数）
+        ▼
+    MountPlan（本目录 schema 定义的中间表示）
+        │  适配器翻译
+        ▼
+    宿主形状（DSH 的 ctx.tools.register / Claude 的 options.mcpServers / AgentScope 的 Toolkit）
+
+两侧实现都跑同一批 cases/*.json，输出逐字段一致才算通过；任一侧改了逻辑不改契约，用例就会红。
+
+**本目录不含可执行代码**，因此不影响 make validate（14）、make test（268）、make runtime-test（113）、make claude-test（38）这 419 条既有用例。
+
+## 1. 共同约定
+
+### 1.1 纯函数是硬约束
+
+七个函数里，除 fetchProfile（网络与缓存）与 checkDecoupled（读运行时状态）之外，都是**纯函数**：
+
+- 不读盘、不联网、不读机器时钟、不读 process.env；
+- 所有环境事实（根目录、Node 可执行文件、Provider 环境变量、宿主能力）都由参数显式传入；
+- 同一份输入必须得到逐字节相同的输出。
+
+为什么必须这么定：用例是「给定 input 算出 expect」的，只要函数里有一处环境依赖（例如用 process.execPath 解析裸名 node），TS 与 Python 就永远算不出同一份 expect，契约用例直接失效。
+
+### 1.2 规范化 JSON（canonical JSON）
+
+指纹与摘要都基于规范化 JSON，定义如下（两侧必须逐字节一致）：
+
+- 对象键按 Unicode 码点升序排列（等价于 JS 的 String 默认排序）；
+- 无空白字符（分隔符是 , 与 :）；
+- 字符串按 JSON 转义，非 ASCII 原样输出（中文不转义为 \uXXXX）；
+- 整数值不带小数点（0 而不是 0.0），与 ECMAScript 的 JSON.stringify 一致；
+- 数组保持原顺序。
+
+参考实现（Python，仅示意）：
+
+    import json
+    def canonical_json(value):
+        if isinstance(value, dict):
+            return '{' + ','.join(
+                json.dumps(k, ensure_ascii=False) + ':' + canonical_json(value[k])
+                for k in sorted(value)
+            ) + '}'
+        if isinstance(value, list):
+            return '[' + ','.join(canonical_json(item) for item in value) + ']'
+        return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+
+### 1.3 接入端点签名与指纹
+
+「是不是同一个 MCP 服务」只看接入端点，签名对象固定为：
+
+    { transport, command, args, url, env, root_hint }
+
+其中 args 只保留字符串项，env 缺失按空对象。签名 = 上述对象的规范化 JSON 字符串；指纹 = SHA-256(签名) 的前 8 位小写十六进制。
+
+**root_hint 必须参与签名**。它决定相对路径锚定在哪个根：同一段相对路径在两个根下是两份不同的脚本，把它排除在签名外会把两个进程静默合并成一个。
+
+### 1.4 错误模型
+
+核心只抛两类错误，类型名是契约的一部分（适配器据此决定 failOpen 还是整体失败）：
+
+| 类型 | 含义 | 典型处置 |
+| --- | --- | --- |
+| MountConfigError | Profile 写法与本运行时约定对不上（缺 transport、缺 command、root_hint 不认识等） | 拒绝启动，不做降级：猜一个值会得到「能跑但取错数据」的配置 |
+| TypeError | 调用方参数本身不合法（Profile 不是对象、账本缺 budget 等） | 编程错误，直接上抛 |
+
+错误信息一律中文全角标点，必须说清「哪条配置、为什么、怎么办」，且不得把凭据写进信息。
+
+**跨包识别契约（R2）**：宿主里已经存在自己的一套错误类，SDK 抛出的同类错误在那边 `instanceof` 不成立。只靠 `instanceof` 判定会让 403/404 的 Fail-Closed 退化成 failOpen——本该阻断的请求被当成网络抖动放过去，模型继续用错口径作答，且没有任何报错。
+
+因此每个错误都暴露三个可读字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `code` | 错误码，取 `ERROR_CODES` 词表（如 cep_api_error、cep_unavailable、mount_config_error） |
+| `status` | 关联的 HTTP 状态码；不适用时为 null |
+| `allowContinue` | false 表示必须停（配置错、版本不认识、CEP 明确拒绝）；true 表示可以继续（通道未接通、CEP 这次不可达、工具业务失败） |
+
+判定必须按形态而不是按原型链，SDK 提供 `isCepApiError(err)` / `isCepUnavailableError(err)` / `shouldFailClosed(err)` / `classifyCepError(err)`。任一实现都应按同样顺序识别：类名、`code`、`status` 区间（4xx 业务拒绝、5xx 不可达）；`allowContinue` 为 true 时不算 Fail-Closed。
+
+### 1.5 用例的断言语义（所有实现都必须照这个读）
+
+- 每条用例含 id、description、input、expect 四个字段，id 全局唯一。
+- **expect 是子集断言**：expect 里出现的每个字段都必须与实现输出深度相等；未出现的字段不参与比较。这样每条用例只锁它要证明的那部分，读者不必被上百个无关字段淹没。
+- **expect 若含 error 键，表示期望抛错**：error.type 必须相等，error.messageIncludes 里的每个子串都必须出现在错误信息里（顺序不限）。
+- **顶层 baseProfile 的合并规则是浅合并**：用例的 input.profile 与 baseProfile 按顶层键合并，同名字段整体替换；数组不递归合并（写了 tools 就是完整的 tools 数组，不是增量）。
+- **每组用例顶层带 `target` 与 `howToRun`**：`target` 是这条用例要测的函数名，`howToRun` 说明怎么调用它。harness 必须按 `target` 分派，不要靠 group 名猜。
+
+  当前映射：
+
+  | group | target | 调用方式 |
+  | --- | --- | --- |
+  | prompt-assembly | buildMountPlan | `buildMountPlan(input.profile, input.options)` |
+  | channel-dispatch | buildMountPlan | 同上 |
+  | server-aggregation | buildMountPlan | 同上 |
+  | argument-merge | mergeToolArguments | `mergeToolArguments(input.tool, input.callArgs, input.ctx)` |
+  | argument-filter | filterArguments | `filterArguments(input.inputSchema, input.constraints)` |
+  | allowlist | buildAllowlist | `buildAllowlist(input.plan)` |
+  | strip-declarative | stripDeclarativeKeys | `stripDeclarativeKeys(input.constraints)` |
+  | ledger-record | buildLedgerRecord | `buildLedgerRecord(input)` |
+
+  为什么要显式声明而不是按 group 名推断：group 是「用例主题」，target 是「被测函数」，两者将来会分叉（例如新增一组测 `loadSkillBodies` 的用例，主题可能仍归在 prompt-assembly 下）。靠名字推断的 harness 会在那天静默跑错函数，而错跑出来的结果往往还是「通过」的——比直接报错难查得多。
+
+- **用例级 `target` 覆盖组级 `target`**：个别用例的主题与探测函数不同（例如 argument-merge 组里那条断言 `plan.toolArguments` 的用例，它必须调 `buildMountPlan`），这类用例自带 `target` 字段，harness 必须以用例级为准。没有该字段时用组级。
+- **`error` 键有两种含义，必须按形态区分**：账本记录本身就有顶层 `error` 字段（success 为 null、degraded 为对象）。因此「含 error 即抛错」只对下列形态成立——`error` 是对象且带 `messageIncludes`，或 expect 只有 `error` 一个键且 `error.type` 是错误类型名。账本的 error 是业务对象（code / kind / message），两种特征都不满足，按普通字段比对。
+- **`expect.systemPromptContainsInOrder`**：字符串数组，要求按顺序出现在 `systemPrompt` 里。它不是 MountPlan 字段，用来锁「分段与整段顺序一致」。
+- **`input.profile` 与 `input.profileDelta` 等价**：两者都是与 `baseProfile` 做顶层浅合并的增量。两种写法并存是历史原因，harness 两种都要认。
+- 用例文件必须是合法 JSON，不能有注释（要同时被 Python 的 json 与 Node 的 JSON.parse 读取）。
+
+## 2. MountPlan 字段速查
+
+完整约束见 mount-plan.schema.json，这里只给「为什么要有」。
+
+| 字段 | 类型 | 为什么要有 |
+| --- | --- | --- |
+| profileName | str | 账本、日志、并发挂载的键 |
+| specVersion | str | 排障第一句是「跑的是哪版口径」 |
+| specHash | str | 两次运行是否用了同一份配置的唯一判据 |
+| systemPrompt | str | 宿主唯一需要的提示词产物，必须逐字节确定 |
+| mcpServers | obj | 按接入端点聚合，避免同一服务起多个进程 |
+| allowedTools | str[] | 默认拒绝的安全边界，只认 mcp__\<server\>__\<tool\> |
+| skills | obj[] | 只注入正文、不可调用（做成工具永远调不到） |
+| cliTools | obj[] | 命令行通道没有 MCP 工具名形态，单独登记 |
+| toolArguments | obj | 场景恒定的必填参数（保留字面量 {task}） |
+| deniedTools | str[] | 宿主自带高危工具，纵深防御的一层 |
+| warnings | str[] | 不阻断但必须让人看见的情况（静默跳过最伤人） |
+| debugEndpoint | str \| null | http 调试通道地址，不是主链路 |
+
+
+### 1.6 空 expect 必须被拒绝（防假绿）
+
+比对是子集语义：`expect` 里出现哪些键就比哪些。这意味着 `expect: {}` **永远匹配**——一条空 expect 的用例会恒 PASS，看起来是绿的，实际什么都没验证。
+
+这是最廉价也最隐蔽的假绿：写错键名、复制粘贴漏改、忘记填期望，都会落到空 expect 上，而 harness 不会报错。
+
+因此**所有实现的 harness 必须硬性拒绝空 expect**（退出码 2，指出是哪条用例），而不是跳过或放行。当前 `sdk-ts/scripts/run-cases.mjs` 已实现，`sdk-py` 必须同样实现。
+
+已加实测反证：临时注入一条 `expect: {}` 的用例，harness 报「空 expect 在子集比对下永远通过」并以退出码 2 退出；移除后回到 85 条全过、退出码 0。
+
+## 3. 七个核心函数
+
+签名用伪代码描述，不绑定语言。所有 options 都是可选对象，缺省语义逐项写明。
+
+### 3.1 fetchProfile
+
+    fetchProfile(opts) -> Profile
+
+**用途**：从 CEP 拉一份场景 Profile，并落本地缓存；离线时回落到缓存。
+
+**输入**：
+
+| 字段 | 说明 |
+| --- | --- |
+| cepBaseUrl | CEP 服务地址（不含路径） |
+| scene | 场景名 |
+| principal | 主体引用（如 sub:u-...@sf） |
+| scopes | 授权范围清单 |
+| cacheDir | 本地缓存目录（Profile 与元数据各一份） |
+| etag | 上一次拿到的 ETag，用于条件请求 |
+| fetchImpl | 可注入的 HTTP 实现（测试用） |
+| now | 可注入的时钟（测试用） |
+| logger | info / warn 日志门面 |
+
+**输出**：Profile 对象（15 个顶层字段，见 §4 的样例），外加获取来源与缓存时刻。两者都必须能读到，且不得污染 Profile 本体（宿主会把它整份传给别人、也会整份序列化）。推荐形态：返回 Profile 对象本身，把 `source`（network / revalidated / offline_cache）、`fetchedAt`、`etag`、`stale`、`cachePath` 作为**不可枚举**属性挂上去——`fetchProfile(opts) -> Profile` 的字面签名成立，`JSON.stringify` 也不会把元信息写进 Profile。两种语言必须一致，否则 sdk-py 与 sdk-ts 的调用方要写两套取法。
+
+**失败情形**：
+
+- CEP 不可达且无缓存：ProfileUnavailableError（可据此 failOpen 整体降级）；
+- CEP 明确拒绝（403 / 404 / 422）：原样上抛，**不许用旧缓存冒充当前口径**；
+- schema_version 不认识：ProfileSchemaError（拒绝启动，不猜字段含义）。
+
+**为什么需要它**：ETag 条件请求与落盘缓存是「运行时零回源」的核心收益。CEP 挂了只要本地还有缓存 Profile，运行时照样按同一套口径启动。
+
+### 3.2 buildMountPlan
+
+    buildMountPlan(profile, opts) -> MountPlan
+
+**用途**：核心中的核心。把 Profile 翻译成宿主无关的 MountPlan，并顺手拼好 systemPrompt。
+
+**纯函数声明**：不 IO、不读盘、不联网、不读机器时钟、不读 process.env。所有环境事实必须通过 opts 传入。
+
+**输入**：
+
+| 字段 | 类型 | 缺省 | 说明 |
+| --- | --- | --- | --- |
+| pathRoots | obj | 未提供 | root_hint 到绝对目录的映射（如 {cep: /srv/cep}）。未提供时**不做路径锚定**（原样保留）；提供了但缺对应口令时抛 MountConfigError |
+| nodeExecutable | str | 未提供 | 裸名 node / nodejs 的替换值（适配器传宿主自己的 Node）。未提供时原样保留 |
+| providerEnv | obj | {} | 注入给 Provider 进程的环境变量（覆盖 channel_config.env 同名项，丢弃空串） |
+| hostSupportsCli | bool | true | 为 false 时，每个 cli 工具产生「本宿主不可见」告警 |
+| includeSectionSource | bool | false | 为 true 时稳定段标题追加「（来源 \<source\>）」。缺省关闭：来源标注会污染提示词前缀，破坏宿主缓存命中 |
+| deniedTools | str[] | 固定清单 | 覆盖 deniedTools（宿主自带工具名不同时用） |
+
+**输出**：MountPlan（见 §2 与 schema）。
+
+**处理顺序（必须一致，否则用例对不上）**：
+
+1. 按 Profile.tools 声明顺序逐条处理：
+   - 非对象项跳过（字段校验是 Profile 校验层的事）；
+   - name 为空 → 告警并跳过；
+   - channel 缺失或空串时，**按 channel_config 的有无分两种**：
+     · `channel_config` 存在且带合法 `transport` → 按 **mcp**（接入描述已经说明怎么接，不必再要 channel 标签）
+     · `channel_config` 缺失或为空 → 按 **http**（没有任何接入描述，唯一确定可行的通路是经 CEP 代理取数）
+
+     为什么必须分开，而不是统一成一种：这两种输入的**信息量不同**。前者有接入描述，能直接连；后者什么都没有，声称它是 mcp 只会得到一个「缺 transport」的错误——把一个「不知道」硬说成「知道，是 mcp」。
+
+     也不能统一成 http：那会让「channel 忘了写但 channel_config 写全了」的 Profile 被无谓地绕回代理，白丢直连能力。
+   - channel 不认识 → 告警并跳过（不猜成 mcp 去起进程）；
+   - skill → 产出 skills 条目（name 与 path 都空抛 MountConfigError）；
+   - cli → 产出 cliTools 条目（command 空抛 MountConfigError）；
+   - http → 告警，不挂载、不进白名单；Profile 未给 `debug_fetch_endpoint` 时，channel 与 channel_config 双双缺失的旧工具会把 `debugEndpoint` 填成 `\/v1/providers/\<providerKey\>/read`（首条声明决定地址，保证确定性）；
+   - mcp → 解析 providerKey，按接入端点签名分组。
+2. 分组命名：基名 = 组内 Provider 名字典序最小者经 sanitizeServerName 清洗；基名冲突时按端点指纹字典序分配，先者保留基名，其余追加 __\<指纹\>（仍冲突再追加 _2、_3）。
+3. mcpServers 按条目名升序写入；allowedTools 取全部 mcp 工具的 mcp__\<server\>__\<tool\> 并升序去重。
+4. toolArguments 只收 mcp 与 cli 通道且合并后非空的默认参数（保留字面量 {task}）。
+5. 补全 providers[] 上 channel=skill 的条目（Skill 不是工具，只能从 Provider 维度发现）。
+6. 拼接 systemPrompt（稳定段 + 工具段，见 §3.2.1）。
+
+**sanitizeServerName 规则**：去首尾空白；非 [A-Za-z0-9_-] 的字符每段替换成一个下划线；去首尾下划线；结果为空时回落 mcp\_\<SHA-256(原名) 前 8 位\>。
+
+**providerKey 解析（三级回退）**：
+
+1. tool.provider_id（非空）；
+2. providers[] 里 channel 与 channel_config 端点签名都唯一匹配的那一条的 provider_id（多条取字典序最小）；
+3. 都解析不到时造一个稳定名 endpoint\_\<端点指纹\>（不能放弃聚合，否则退回「一个工具一个进程」）。
+
+#### 3.2.1 systemPrompt 的精确格式
+
+稳定段（段间空行）：
+
+    ## <section>
+    <content 去首尾空白>
+
+    ## <section2>
+    ...
+
+空内容段整段跳过；section 名为空回落 unnamed；includeSectionSource 为 true 且 source 非空时标题为 ## \<name\>（来源 \<source\>）。
+
+工具段（与稳定段之间空一行）：
+
+    ## 可用工具与口径
+    只可使用下列工具；未列出的工具（含宿主自带的 Bash、Read、Write 等）对本场景一律不可用。
+
+    - <name>（通道 <channel>）：<description 去首尾空白，空则「未提供说明」>
+      measure：<非空字符串才输出>
+      definition_version：<非空字符串才输出>
+      valid_from：<非空字符串才输出>
+      本场景还固化了这些口径版本，按问题涉及的指标取用：      ← 仅 measures 多于一条时输出
+      - <measure> / <definition_version> / <valid_from>        ← 每项只拼非空字段
+      回答用到的每个事实都必须带 source_uri，否则视为未取证。  ← 仅 require_source_uri 为 true
+      接入点：<serverName>（MCP）                             ← 仅 mcp 工具
+
+工具清单只列 channel 认识（mcp / skill / cli / http）且有 name 的工具，按声明顺序（不排序）。没有任何工具时，工具段回落为：
+
+    ## 可用工具与口径
+    本场景未声明任何工具：没有任何取数能力可用。不得假设存在工具，也不得以通用能力替代取数；缺少数据时必须说明缺少取数通道。
+
+**为什么无工具也必须出段**：空串会让模型以为工具说明丢了，从而用通用能力替代取数，产出一份看起来正常、实际不可审计的结论。
+
+**失败情形**：
+
+| 情形 | 错误 | 必须包含的片段 |
+| --- | --- | --- |
+| channel_config.transport 缺失 | MountConfigError | transport |
+| transport 不是 stdio / http | MountConfigError | stdio、http |
+| transport=http 但 url 为空 | MountConfigError | url |
+| transport=stdio 但 command 为空 | MountConfigError | command |
+| root_hint 在 pathRoots 里没有对应根 | MountConfigError | root_hint、口令原文 |
+| skill 的 name 与 path 都为空 | MountConfigError | skill |
+| cli 的 command 为空 | MountConfigError | cli、command |
+| profile 不是对象 | TypeError | Profile |
+
+**为什么需要它**：它把「怎么接」与「去哪取数」彻底分开——本函数不发起任何取数请求、不持有任何 Provider 凭据，只产出接入方式。中间表示让核心稳定、适配器可替换；纯函数让两种语言能用同一批用例验证。
+
+### 3.3 mergeToolArguments
+
+    mergeToolArguments(tool, callArgs, ctx) -> args
+
+**用途**：合并默认参数，并把 {task} 替换成本轮任务文本。
+
+**输入**：
+
+| 字段 | 说明 |
+| --- | --- |
+| tool | Profile 里的工具对象（读 channel_config.default_arguments 与 argument_defaults） |
+| callArgs | 本轮调用方参数 |
+| ctx.task | 本轮任务文本；缺失按空串 |
+| ctx.warnings | 可选数组，告警往这里追加（返回值仍是 args，保持签名稳定） |
+
+**合并优先级**（低 → 高）：
+
+    channel_config.default_arguments  <  tool.argument_defaults  <  callArgs
+
+为什么本轮参数最高：argument_defaults 是「本场景恒定」的缺省，不是强制；调用方显式给了值就说明这次不一样。
+为什么 argument_defaults 高于 channel 默认：Spec 是业务裁决出来的场景事实，channel_config 是技术配置，冲突时以业务为准。
+
+**{task} 替换**：
+
+- 只处理默认参数的字符串值，替换所有出现处（split/join 语义）；
+- ctx.task 为空时**保留字面量并往 ctx.warnings 追加一条告警**（"工具 X 的默认参数 Y 含 {task} 占位符，但本轮没有任务文本可替换，将原样发出。"）；
+- 不替换成空串：空串会让检索变成全库扫描，比失败更难发现；
+- 非字符串值（数字、布尔）原样保留，不做类型转换。
+
+**失败情形**：不抛错（参数缺失是正常状态，缺失的必填项由宿主/服务端报）。
+
+**为什么需要它**：没有这个合并，场景恒定的必填参数（本体查询的 domain）就没人补，工具在清单里看着可用、实际一个都调不动；不替换 {task} 会把字面量当检索词发出去，检索结果为空而没人会怀疑是占位符没展开。
+
+### 3.4 filterArguments
+
+    filterArguments(inputSchema, constraints) -> { args, dropped }
+
+**用途**：把 Profile 固化的 constraints 按目标工具的 inputSchema 过滤成合法入参。
+
+**为什么必须过滤**：constraints 混了三类键，而 MCP 的 inputSchema 是 additionalProperties:false，把后两类发过去会被判非法。这是第三方开发者实测卡住的第 4 个坑。
+
+| 类别 | 例子 | 处理 |
+| --- | --- | --- |
+| 工具入参 | measure、definition_version、max_results、domain、query | 保留（properties 声明过才保留） |
+| 场景级口径清单 | measures[] | 剔除（只留痕，不是参数） |
+| 声明性约束 | require_source_uri、valid_from | 剔除（不许发给 server） |
+
+**规则**：
+
+- inputSchema 不是对象、或没有 properties 对象：不做裁剪（没有可比对的声明，裁剪等于猜），dropped 为空；
+- properties 存在：只保留声明过的键，其余记入 dropped；
+- 值为 null 也保留（可能表示显式置空），只有未声明的键才丢弃；
+- dropped 按字典序升序输出（两种语言遍历顺序不同，排序是让结果可比较的最低成本做法）；
+- 本函数**不补参**：query 这类必填参数由 mergeToolArguments 补，补参不是过滤的职责。
+
+**输出**：{ args: 过滤后的参数对象, dropped: 被丢弃的键名数组 }。
+
+**失败情形**：不抛错（inputSchema 缺失是正常状态）。
+
+**为什么需要它**：把「场景约束」与「工具入参」混为一谈，开发者会在服务端拿到一个无法解释的「参数不合法」；SDK 替他解决掉，接新宿主时不用再踩一遍。
+
+### 3.4.1 stripDeclarativeKeys
+
+    stripDeclarativeKeys(constraints) -> { args, dropped }
+
+**用途**：在没有 `inputSchema` 时，按已知声明性键名剔除，作为 D2 的兜底。
+
+**为什么需要兜底**：主路径是 `filterArguments`（有 schema 时按 properties 裁剪更准）。但有些宿主拿不到 schema——例如 Claude 的 `canUseTool` 回调里没有 MCP 的 `inputSchema`（schema 在握手后由 SDK 自己持有，回调里没有）。那种情况下如果完全不过滤，`measures`、`valid_from` 会被当成入参发给服务端，而 inputSchema 是 `additionalProperties:false`，每次调用都会因「参数不合法」失败。
+
+**规则**：
+
+- 剔除已知声明性键：`require_source_uri`、`valid_from`、`measures`；
+- **保留其余全部键**（含工具入参，也含不认识的键）：没有 schema 时不能猜哪个键是声明性约束，宁可让服务端报参数不合法，也不能悄悄少发一条约束；
+- `dropped` 按字典序升序输出；
+- constraints 不是对象时返回 `{args:{}, dropped:[]}`，不抛错。
+
+**与 filterArguments 的分工**：有 schema 用 `filterArguments`（能发现未知键）；没有 schema 用本函数（只挡已知的声明性键）。两者不可互相替代——本函数不裁剪未知键，`filterArguments` 不依赖固定词表。
+
+**输出**：`{ args, dropped }`。
+
+**失败情形**：不抛错。
+
+**为什么需要它**：MCP 的 `inputSchema` 是 `additionalProperties:false`，把声明性约束当参数发过去会被服务端判非法，而错误信息只说「参数不合法」。没有 schema 的宿主如果不给兜底，接上去就是一个每次调用都失败、却看不出原因的通道。
+
+### 3.5 buildAllowlist
+
+    buildAllowlist(plan) -> string[]
+
+**用途**：从接入计划里取出可自动放行的工具名。
+
+**规则**：
+
+- 只保留 mcp__\<server\>__\<tool\> 形态（三段、段非空、字符集 [A-Za-z0-9_-]）；
+- 去重并按字典序升序；
+- 宿主自带工具（Bash、Read、TodoWrite）、skill / cli 通道的工具、形态不完整的名字一律丢弃；
+- plan 为 null 或没有 allowedTools 时返回空数组（空白名单是合法状态）。
+
+**失败情形**：不抛错。
+
+**为什么需要它**：白名单是「默认拒绝」的落点。四层防御（tools 置空、deniedTools 显式排除、allowedTools 自动放行、canUseTool 兜底）里任何一层失效，剩下三层仍要能兜住；混进一个 Bash 就等于把只读分析助手变成了有 shell 的机器。
+
+### 3.6 buildLedgerRecord
+
+    buildLedgerRecord(input) -> record
+
+**用途**：把一轮的事实写成 CEP 能直接认的账本记录（字段与线上 Manifest 逐字段一致）。
+
+**输入**：
+
+| 字段 | 说明 |
+| --- | --- |
+| profile | 校验过的 Profile（spec_version 与 budget 取自它） |
+| scene | 场景名（缺省取 profile_name） |
+| principal | 主体引用（缺省 unknown） |
+| resolvedBy | user_explicit / intent_rules / agent_default（缺省 agent_default） |
+| tools | 本轮实际接入的工具清单（name、constraints、authz） |
+| mount | 接入计划摘要 {servers, mergedProviders, channels}，写进 decisions.mount |
+| turns | 轮次统计 {messages, toolCalls, toolResults}，写进 decisions.turns |
+| runtimeLabel | 宿主标签，写进 decisions.runtime |
+| decisions | 额外决策留痕 |
+| conflicts / dropped | 冲突与降级清单，原样落账 |
+| outcome | success / degraded / blocked |
+| error | 非 success 时必填的对象 |
+| latency | {resolve, route, build} 毫秒 |
+| usage | 用量或结果摘要（缺省 null） |
+| manifestId / bundleId | 可选；未注入时由实现生成 ULID 风格标识（不属于契约用例范围） |
+| nowMs | 毫秒时间戳（必填，时间必须由调用方注入） |
+
+**输出字段**（顺序即落盘顺序）：
+
+    manifest_id, bundle_id, spec_version, profile, principal_ref, resolved_by,
+    preloaded[], tools_supplied[], decisions{}, conflicts[], dropped[],
+    budget_declared{max_input, output_reserve, degrade_order[]},
+    runtime_usage, latency_ms{resolve, route, build, total}, outcome, error, hash, ts
+
+**规则**：
+
+- preloaded 只收 section 名非空的稳定段，source 为空落成 null，reason 固定 stable；
+- tools_supplied 只收 name 非空的工具，constraints / authz 非对象一律落成 {}；
+- latency 各分项四舍五入到三位小数，total 取「三项取整后之和」再取整（避免四次独立取整自相矛盾）；
+- ts 固定 +08:00 偏移（CEP 账本按 Asia/Shanghai 分目录；上海自 1991 年起不用夏令时，固定偏移与真实时区等价且不依赖宿主 tzdata）；精度到微秒（D6）：毫秒为零时**不写小数部分**（2026-12-08T18:42:00+08:00），非零时写六位微秒（2026-12-08T18:42:00.123000+08:00）——留 .000000 会让同一时刻有两种字符串写法，账本按 ts 排序时结果不稳定；
+- **hash = "sha256:" + SHA-256(规范化 JSON(记录去掉 hash 与 ts)) 的十六进制**。排除 ts 与 hash：前者是落盘时刻，后者是摘要本身；把它们算进去会让同一份内容在不同时刻得到不同 hash，比对失去意义。
+
+**失败情形**：
+
+| 情形 | 错误 | 必须包含的片段 |
+| --- | --- | --- |
+| profile 不是对象 | TypeError | Profile |
+| outcome 不是三值之一 | TypeError | success、degraded、blocked |
+| 非 success 但 error 不是对象 | TypeError | 必须给出 error |
+| 缺 budget.max_input / output_reserve | TypeError | budget |
+| 缺 nowMs | TypeError | nowMs |
+
+**为什么需要它**：运行时自持执行之后 CEP 不再参与每一轮，可追溯性只能靠本地账本；字段名必须与线上一致，否则服务端要为本地账本再写一套解析，那份解析迟早与线上漂移。
+
+### 3.7 checkDecoupled
+
+    checkDecoupled(runtime) -> report
+
+**用途**：自检「挂载后不再回源」这条改造目标是否成立，产出可张贴的证据。
+
+**输入**：运行时对象（读挂载状态、Profile、Profile 请求日志、工具约束）。推荐形态（适配器按此传，实现也必须容忍等价形状）：
+
+    {
+      mountState: null | { profile, mountCompletedAt },   // 毫秒时间戳或 ISO 字符串
+      profileClient: { requestLog: [{ at }] }             // 每次上下文请求留一行，at 同上
+    }
+
+等价形状：`{ mount: { profile, mountedAt }, requestLog }` 或 `{ mounted: true, profile, mountCompletedAt, requests }`。自检读的是它们的共同语义，不要求适配器改自己的数据结构。
+
+**输出**：
+
+    {
+      decoupled: bool,                 // 四项检查全真
+      checks: [{ name, ok, detail }],  // 顺序固定
+      requestCount: int                // 累计上下文请求次数
+    }
+
+四项检查（name 与顺序是契约的一部分）：
+
+| name | 通过条件 | detail |
+| --- | --- | --- |
+| mounted | 已挂载 | 尚未挂载 / 挂载于 \<ISO 时间\> |
+| spec_hash_present | Profile.spec_hash 是非空字符串 | 尚未挂载 / \<hash\> |
+| no_context_refetch_after_mount | 挂载时刻之后的上下文请求数为 0 | 尚未挂载 / 挂载后新增上下文请求 N 次（允许 0 次） |
+| constraints_localized | 每个工具都有非空 constraints | 尚未挂载 / 全部工具的约束已随 Profile 下发 / 约束为空的工具：a、b |
+
+**失败情形**：不抛错（自检本身不能成为故障源）；未挂载时四项均 ok=false，detail 统一为「尚未挂载」。
+
+**为什么需要它**：这是本轮改造唯一可张贴的证据。没有它，「零回源」就只是一句设计意图；有了它，任何一次回归都会在 CI 里变成一条红色断言。
+
+## 4. 用例目录与覆盖矩阵
+
+    sdk/spec/
+      mount-plan.schema.json   MountPlan 的 JSON Schema（本目录唯一的结构真相）
+      API.md                   本文档
+      cases/
+        prompt-assembly.json       15 条
+        channel-dispatch.json      22 条
+        server-aggregation.json     9 条
+        argument-merge.json        10 条
+        argument-filter.json       10 条
+        strip-declarative.json      3 条
+        allowlist.json              7 条
+        ledger-record.json          9 条
+
+合计 8 组、85 条用例。
+
+### 4.1 边界覆盖（每一条都是踩过的坑）
+
+| 边界 | 用例 id |
+| --- | --- |
+| channel 与 channel_config 双双缺失时按 http 走代理（旧 Profile） | channel-dispatch / channel-and-config-both-missing-falls-back-to-http |
+| 没有 inputSchema 时按已知声明性键名剔除，未知键保留 | strip-declarative / 全部 3 条 |
+| 同一 provider 三个工具只产生一个 mcpServers 条目 | server-aggregation / three-tools-one-server |
+| 不同端点不得合并 | server-aggregation / different-endpoints-two-servers |
+| 仅 root_hint 不同也算不同端点 | server-aggregation / root-hint-participates-in-signature |
+| 清洗后同名的不同端点必须加指纹后缀 | server-aggregation / sanitized-name-collision-gets-fingerprint |
+| 合并后条目名取 Provider 名字典序最小 | server-aggregation / merged-name-is-lexicographic-min |
+| 工具顺序不影响计划 | server-aggregation / tool-order-does-not-change-plan |
+| 旧 Profile 无 providers 时的稳定回落名 | server-aggregation / provider-unresolved-endpoint-name |
+| 只出现在 providers 上的 skill 也要补全 | server-aggregation / provider-only-skill-completed |
+| 白名单前缀与 server 名逐字对应 | server-aggregation / allowed-tools-carry-server-name |
+| constraints 里的 measures / require_source_uri / valid_from 不得进工具入参 | argument-filter / metric-three-kinds-filtered、search-kb-filters、ontology-domain-kept |
+| 未声明键丢弃并按字典序记录 | argument-filter / unknown-argument-dropped、dropped-sorted |
+| 本轮参数优先于默认参数 | argument-merge / caller-wins-over-default |
+| channel 默认 < argument_defaults | argument-merge / argument-defaults-win-over-channel-defaults |
+| {task} 整值与内嵌替换 | argument-merge / task-placeholder-replaced、task-placeholder-embedded |
+| 任务文本为空时保留原样并告警 | argument-merge / task-empty-keeps-literal-and-warns、task-missing-from-ctx |
+| plan.toolArguments 保留 {task} 字面量 | argument-merge / plan-tool-arguments-keep-task-placeholder |
+| channel=skill 的工具不出现在 allowedTools | channel-dispatch / skill-basic、allowlist / skill-and-cli-never-listed |
+| channel=cli 在只认 MCP 白名单的宿主里告警 | channel-dispatch / cli-on-mcp-only-host-warns |
+| channel=http 只登记调试地址 | channel-dispatch / http-debug-channel、http-debug-endpoint-null |
+| 稳定段拼接顺序与 Profile 一致 | prompt-assembly / stable-order-as-declared |
+| 无工具时 systemPrompt 仍要有明确说明 | prompt-assembly / no-tools-still-explicit、no-stable-sections-no-tools |
+| 口径常量与 require_source_uri 出现在 prompt | prompt-assembly / tool-list-and-constraints |
+| 多口径清单只在多于一条时展开 | prompt-assembly / multi-measure-list、single-measure-not-listed |
+| 账本字段与摘要计算 | ledger-record / 全部 9 条（含 hash 排除 ts、非 success 必须带 error、缺 budget 拒绝） |
+
+### 4.2 用例不覆盖什么
+
+凡是需要网络、读盘、读时钟、随机数的行为都不进契约用例，留给各语言自己的测试：
+
+- ETag 条件请求、304 复用、离线回落（fetchProfile 的具体传输）；
+- Skill 文件是否存在（findMissingAssets 一类的适配器侧校验）；
+- ULID 生成（用例一律注入 manifestId / bundleId）；
+- 真实 MCP 进程握手与工具调用（S2 起真实 mcp-server 验证）。
+
+## 5. 适配器实现清单
+
+一个宿主适配器应该只有这些代码（目标 100~200 行）：
+
+1. 从自身文件位置推导代码根，调用 fetchProfile 拿到 Profile；
+2. 调用 buildMountPlan(profile, {pathRoots, nodeExecutable, providerEnv, hostSupportsCli})；
+3. 把 plan.systemPrompt 塞进宿主的系统提示位；
+4. 把 plan.mcpServers 翻译成宿主的 MCP 配置（DSH 的 ctx.tools.register / Claude 的 options.mcpServers / AgentScope 的 Toolkit）；
+5. 把 plan.skills 的正文注入稳定段（读盘、去 frontmatter 是适配器的事）；
+6. 把 plan.cliTools 交给命令行执行器（不支持的宿主按 warnings 播报）；
+7. 用 plan.allowedTools 与 plan.deniedTools 生成权限选项（默认拒绝）；
+8. 每次工具调用前用 mergeToolArguments 合并默认参数，用 filterArguments 按 inputSchema 过滤；
+9. 每轮结束用 buildLedgerRecord 落账，定期批量回传；
+10. 自检时调用 checkDecoupled 并张贴证据。
+
+超过 200 行说明核心缺能力：应该往 SDK 里加，不是往适配器里堆。
+
+## 6. 版本与兼容
+
+- Profile.schema_version 的兼容判断在 fetchProfile 里，不在本契约里；本契约只认 schema_version = 1。
+- MountPlan 字段改名、错误类型改名、用例 expect 语义变更都属于破坏性变更，必须同时改 TS 与 Python 两侧并升 specVersion。
+- 新增字段一律先加用例、再改实现：没有用例的字段等于没有契约。

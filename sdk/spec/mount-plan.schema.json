@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MountPlan（与宿主无关的接入计划）",
+  "description": "Profile 编译产物的「宿主无关中间表示」。适配器只把它翻译成宿主自己的形状（DSH 调 ctx.tools.register、Claude 塞 options.mcpServers、AgentScope 交给 Toolkit），核心不感知任何宿主的 API。为什么必须是中间表示而不是直接产宿主配置：直接产配置意味着每加一个宿主都要改核心，核心会退化成「每个宿主一份分支」，这轮改造就白做了。本 schema 的字段名是 TS 与 Python 两份实现的唯一共同契约，任何一侧改名都视为破坏兼容。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profileName",
+    "specVersion",
+    "specHash",
+    "systemPrompt",
+    "stableSections",
+    "mcpServers",
+    "allowedTools",
+    "skills",
+    "cliTools",
+    "toolArguments",
+    "deniedTools",
+    "warnings",
+    "debugEndpoint"
+  ],
+  "properties": {
+    "profileName": {
+      "type": "string",
+      "description": "场景名，取自 Profile.profile_name（缺省为空串）。为什么要有：账本、日志、多场景并发挂载都要用它做键，适配器不该自己再去翻 Profile。"
+    },
+    "specVersion": {
+      "type": "string",
+      "description": "口径版本号，取自 Profile.spec_version（缺省为 unknown）。为什么要有：同一场景不同版本的行为可能不同，排障第一句要问的就是「跑的是哪版口径」。"
+    },
+    "specHash": {
+      "type": "string",
+      "description": "Profile 内容摘要，取自 Profile.spec_hash（形如 sha256:<64 位十六进制>）。为什么要有：它是「两次运行是否用了同一份配置」的唯一判据，也是解耦自检里 spec_hash_present 一项的证据。"
+    },
+    "systemPrompt": {
+      "type": "string",
+      "description": "已拼好的 system prompt 全文：稳定段（按 Profile.stable_sections 声明顺序，不排序、不去重、空段跳过、缺名回落 unnamed、可选标注来源）+ 工具清单（名称/通道/说明）+ 口径约束（measure、definition_version、valid_from、measures 清单、require_source_uri）+ 接入点。为什么要有：这是宿主唯一需要的提示词产物，把它留在核心里才能保证两个宿主的模型看到逐字节相同的上下文；无工具时也必须给出一段明确的「没有取数能力」说明，不允许空串。"
+    },
+    "stableSections": {
+      "type": "array",
+      "description": "保留分段结构的稳定段，逐项 {section, content, source}。为什么与 systemPrompt 同时存在：宿主能力不同——有的宿主支持逐段注册（可复用前缀缓存、可单独替换某段），有的只接受一整段字符串。只给整段会把前者强行降级，只给分段则后者无法直接使用。两者由同一份数据生成，拼合规则用例锁死，不会漂移。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "section",
+          "content"
+        ],
+        "properties": {
+          "section": {
+            "type": "string",
+            "description": "段名，已剔除空名（回落为 unnamed）"
+          },
+          "content": {
+            "type": "string",
+            "description": "段正文，已裁掉首尾空白；空正文的段不出现"
+          },
+          "source": {
+            "type": "string",
+            "description": "段的来源 URI；Profile 未提供时省略该键"
+          }
+        }
+      }
+    },
+    "mcpServers": {
+      "type": "object",
+      "description": "按接入端点聚合的 MCP 接入描述，键是 server 名，值是 stdio 或 http 描述。为什么要有：宿主拉起 MCP 的代价按 server 计，按端点聚合才能避免同一服务起多个进程；server 名会成为工具名前缀（mcp__<server>__<tool>），所以必须是稳定且唯一的。",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/stdioServer"
+          },
+          {
+            "$ref": "#/$defs/httpServer"
+          }
+        ]
+      }
+    },
+    "allowedTools": {
+      "type": "array",
+      "description": "白名单：只含 MCP 形态的工具名（mcp__<server>__<tool>），去重并按字典序升序。为什么要有：这是「默认拒绝」的安全边界，不是便利选项；宿主自带的 Bash、Read、Write 能读写任意文件与执行任意命令，一个只读取数的分析助手拿到它们等于把只读助手变成有 shell 的机器。skill 与 cli 通道的工具不可调用，绝不能出现在这里。",
+      "items": {
+        "type": "string",
+        "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$"
+      }
+    },
+    "skills": {
+      "type": "array",
+      "description": "只注入正文、不可调用的能力（channel=skill）。为什么要有：Skill 是写给模型看的方法论文档，它没有入参也不换回证据；做成工具就变成「模型得先想到去调它」，而它恰恰是用来告诉模型该想什么的，两者互为前提，做成工具永远调不到。它同时覆盖「只出现在 providers[] 上、没有任何工具引用」的 Skill（例如记忆源），漏掉等于漏掉一段本该在上下文里的行为指引。",
+      "items": {
+        "$ref": "#/$defs/skill"
+      }
+    },
+    "cliTools": {
+      "type": "array",
+      "description": "以命令行方式接入的能力（channel=cli）。为什么要有：命令行通道没有 MCP 工具名形态，无法进白名单；把它单独登记出来，支持命令行的宿主才能接，只认 MCP 的宿主则应按 warnings 明确告知模型「这个能力在本宿主不可见」。",
+      "items": {
+        "$ref": "#/$defs/cliTool"
+      }
+    },
+    "toolArguments": {
+      "type": "object",
+      "description": "已合并的默认参数，按工具名索引，只含 mcp 与 cli 通道且默认参数非空的工具。合并优先级：channel_config.default_arguments < tool.argument_defaults。为什么要有：场景恒定的必填参数（例如本体查询的 domain）必须有地方补，否则工具在清单里看着可用、实际一个都调不动；这里刻意保留字面量 {task}，因为替换需要本轮任务文本，属于调用期（见 mergeToolArguments）。",
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "deniedTools": {
+      "type": "array",
+      "description": "宿主自带、必须显式拒绝的工具名（缺省为固定清单：Bash、BashOutput、KillShell、Read、Write、Edit、MultiEdit、NotebookEdit、Glob、Grep、WebFetch、WebSearch、Task、Agent、TodoWrite、AskUserQuestion）。为什么要有：白名单是「默认允许 + 排除」还是「默认拒绝 + 放行」必须写死；这份清单是纵深防御的一层，防止某个宿主版本忽略 allowlist 时仍然放行高危工具。",
+      "items": {
+        "type": "string"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "description": "不阻断但必须让人看见的情况，按工具声明顺序产生：工具没有 name、channel 取值不认识、http 调试通道不进主链路、cli 工具在只认 MCP 白名单的宿主里不可见等。为什么要有：静默跳过会让两边不一致（配置里明明写了、模型却说没有这个能力），人只会去怀疑模型；每一条告警都必须说清「哪条配置、为什么、怎么办」。",
+      "items": {
+        "type": "string"
+      }
+    },
+    "debugEndpoint": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "http 通道的调试取数地址，取自 Profile.debug_fetch_endpoint；为空或缺失时为 null。为什么要有：http 通道是本地 fixtures 的取数口，不是能力供给的主链路，只登记地址、不挂载；用它做联调时也不该被当成正式接入口。"
+    }
+  },
+  "$defs": {
+    "stdioServer": {
+      "type": "object",
+      "description": "以子进程方式拉起的 MCP 服务端。command 与 args 里的路径由适配器用 options.pathRoots / options.nodeExecutable 传入的环境事实解析，SDK 自身不读盘、不碰 process.env。",
+      "additionalProperties": false,
+      "required": [
+        "transport",
+        "command",
+        "args",
+        "env"
+      ],
+      "properties": {
+        "transport": {
+          "const": "stdio"
+        },
+        "command": {
+          "type": "string",
+          "description": "可执行文件。裸名 node 在适配器提供 nodeExecutable 时换成宿主自己的 Node 运行时；其它裸名原样交给宿主解析，SDK 不自作主张。为什么必须在这里定死：Profile 是跨机器产物，写死绝对路径一搬目录就全部失效。"
+        },
+        "args": {
+          "type": "array",
+          "description": "命令行参数。只保留字符串项（数字、null 会被子进程当成字面量，必须丢弃）；看起来像本地路径的相对参数按 root_hint 锚定成绝对路径，开关类参数原样保留。为什么重要：子进程工作目录由宿主决定，相对路径一旦没锚定，症状是「连上了但工具全空」且错误信息里只有一个相对路径。",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "description": "注入给 Provider 进程的环境变量：channel_config.env（只取字符串值）+ options.providerEnv（覆盖同名项、丢弃空串），键按字典序。为什么绝不能自动注入：宿主凭据（ANTHROPIC_API_KEY 等）一旦下发，等于把只读数据源接进了模型计费的账户体系；PATH/HOME 也由适配器显式通过 providerEnv 传，核心不替宿主猜。",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "httpServer": {
+      "type": "object",
+      "description": "连接已有 MCP 地址，不拉起子进程。",
+      "additionalProperties": false,
+      "required": [
+        "transport",
+        "url"
+      ],
+      "properties": {
+        "transport": {
+          "const": "http"
+        },
+        "url": {
+          "type": "string",
+          "description": "MCP 服务地址。为什么要求必填：没有地址就无法建立连接，宁可构建失败也不要产出一个永远连不上的条目（那会让启动变慢且错误归因到网络上）。"
+        }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "description": "一段行为指引，挂载期读一次正文注入稳定段，不提供取数。",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "providerKey"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Skill 名（channel_config.name）。为什么要有：宿主按名字挂载与去重，空名等于这条能力不存在。"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SKILL.md 的绝对路径（按 root_hint 锚定后）；只给了 name 没给 path 时为 null。为什么要有：这是唯一能发现「配了但文件不在」的定位信息，也是运维排查注入失败的第一手线索。"
+        },
+        "providerKey": {
+          "type": "string",
+          "description": "解析出的 Provider 标识。为什么要有：同一个 Skill 可能被多个场景复用，Provider 名是它的归属证据。"
+        }
+      }
+    },
+    "cliTool": {
+      "type": "object",
+      "description": "以命令行方式接入的能力（channel=cli）。",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "providerKey",
+        "command",
+        "argsTemplate"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "工具名。为什么要有：宿主侧按名字路由，同名会静默覆盖。"
+        },
+        "providerKey": {
+          "type": "string",
+          "description": "解析出的 Provider 标识，用于回查凭据与授权范围。"
+        },
+        "command": {
+          "type": "string",
+          "description": "要执行的命令（空值属于配置错误，构建期必须拒绝）。为什么要有：没有命令就无法以命令行方式接入。"
+        },
+        "argsTemplate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "参数模板（channel_config.args_template），支持 {task} 占位符；未声明时为 null。为什么保留模板而不是展开：展开需要本轮任务文本，属于调用期。"
+        }
+      }
+    }
+  }
+}

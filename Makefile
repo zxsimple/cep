@@ -32,6 +32,7 @@ CEP_CLI := ELECTRON_RUN_AS_NODE=1 "$(DSH_RUNTIME_BIN)" "$(DSH_RUNTIME_LIB)/lib/b
 	client-install client-gen client-check client-test client-verify \
 	runtime-install runtime-dump runtime-check runtime-smoke runtime-test runtime-verify \
 	claude-install claude-test claude-demo claude-verify \
+	sdk-test sdk-cases sdk-verify \
 	cepctl cli-test mcp-test bench
 
 help: ## 列出所有可用命令
@@ -233,7 +234,33 @@ claude-verify: ## Claude Runtime 完整校验（安装 + 测试 + 演示，演�
 # 约定：
 #   1. cepctl 是纯 Node 脚本，零依赖，不需要 pnpm install；用 $(NODE) 直接跑。
 #   2. cepctl 目标不带参数时打印帮助并返回 0（符合「先看看能做什么」的直觉）。
-#      要跑具体子命令请直接执行 node src/main.js <子命令>，或加 CEPCTL_ARGS：
+#      要跑具体子命令请直接执行 node src/main.js <子命令>，或加 CEPCTL_ARGS：# ---- CEP SDK ----------------------------------------------------------
+# SDK 是宿主无关的消费层，两个 Runtime 的改造依赖它先绿。
+# 契约用例是双语言实现等价的唯一判据，因此单列一个目标，失败时一眼看出是契约漂移。
+SDK := $(CURDIR)/sdk-ts
+SDK_MIN_CASES ?= 85
+SDK_MIN_TESTS ?= 46
+
+sdk-cases: ## 跑 SDK 契约用例（语言无关，85 条）
+	@cd "$(SDK)" && $(NODE) scripts/run-cases.mjs
+
+sdk-test: ## 跑 SDK 的 IO 测试（node:test，含用例数守卫）
+	@cd "$(SDK)" && out=$$($(NODE) --test test/*.test.mjs 2>&1); code=$$?; \
+	echo "$$out" | grep -E "^ℹ (tests|pass|fail)"; \
+	count=$$(echo "$$out" | sed -n 's/^ℹ tests \([0-9]*\)$$/\1/p'); \
+	if [ "$$code" -ne 0 ]; then echo "SDK 测试失败"; exit $$code; fi; \
+	if [ -z "$$count" ] || [ "$$count" -lt "$(SDK_MIN_TESTS)" ]; then \
+		echo "SDK 用例数 $$count 低于下限 $(SDK_MIN_TESTS)，疑似测试文件未被发现"; exit 1; fi; \
+	echo "SDK IO 测试通过：$$count 条"
+
+sdk-verify: ## SDK 完整校验（契约用例 + IO 测试）
+	@echo "== 1/2 契约用例 =="
+	@$(MAKE) --no-print-directory sdk-cases
+	@echo ""
+	@echo "== 2/2 IO 测试 =="
+	@$(MAKE) --no-print-directory sdk-test
+
+
 #         make cepctl CEPCTL_ARGS="health"
 cepctl: ## 打印 cepctl 帮助（要跑子命令用 CEPCTL_ARGS="health"）
 	@cd "$(CURDIR)/cli" && $(NODE) src/main.js $(CEPCTL_ARGS)

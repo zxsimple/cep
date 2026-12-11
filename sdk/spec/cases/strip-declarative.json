@@ -1,0 +1,69 @@
+{
+  "group": "strip-declarative",
+  "description": "锁住「没有 inputSchema 时按已知声明性键名剔除」这条兜底：Claude 的 canUseTool 回调拿不到 MCP 的 inputSchema，schema 级过滤在那里做不到。本组只验已知键（require_source_uri、valid_from、measures）被剔除、其余键一律保留，不做任何猜测。",
+  "target": "stripDeclarativeKeys",
+  "howToRun": "运行 stripDeclarativeKeys(constraints)，比对 expect 里的键",
+  "cases": [
+    {
+      "id": "three-kinds-stripped",
+      "description": "三类键混在一起时：工具入参（measure、definition_version）必须保留，场景级清单（measures）与声明性约束（require_source_uri、valid_from）必须剔除并记入 dropped。没有 schema 可比对时只认已知键名，不能猜别的键是声明性约束。",
+      "input": {
+        "constraints": {
+          "require_source_uri": true,
+          "measures": [
+            {
+              "measure": "转运时效",
+              "definition_version": "v2.3",
+              "valid_from": "2026-11-01"
+            }
+          ],
+          "measure": "转运时效",
+          "definition_version": "v2.3",
+          "valid_from": "2026-11-01"
+        }
+      },
+      "expect": {
+        "args": {
+          "measure": "转运时效",
+          "definition_version": "v2.3"
+        },
+        "dropped": [
+          "measures",
+          "require_source_uri",
+          "valid_from"
+        ]
+      }
+    },
+    {
+      "id": "keeps-unknown-tool-arguments",
+      "description": "不认识的键必须保留（domain、max_results 都是工具入参）：没有 schema 时把未列入已知声明性键的东西一律当参数，宁可让服务端报参数不合法，也不能悄悄少发一条约束。dropped 仍按字典序升序输出。",
+      "input": {
+        "constraints": {
+          "domain": "logistics/sc",
+          "max_results": 5,
+          "valid_from": "2026-11-01"
+        }
+      },
+      "expect": {
+        "args": {
+          "domain": "logistics/sc",
+          "max_results": 5
+        },
+        "dropped": [
+          "valid_from"
+        ]
+      }
+    },
+    {
+      "id": "null-constraints-empty",
+      "description": "constraints 为 null 时必须返回 {args:{}, dropped:[]}，不得抛错：没有约束是正常状态（工具还没配口径），不是异常。",
+      "input": {
+        "constraints": null
+      },
+      "expect": {
+        "args": {},
+        "dropped": []
+      }
+    }
+  ]
+}

@@ -148,6 +148,12 @@ jobs:
         working-directory: .
         run: make claude-test
 
+      # SDK 是宿主无关层，两个 Runtime 的改造依赖它先绿。
+      # 单列一步：契约用例失败时一眼能看出是契约漂移，而不是 Runtime 出了问题。
+      - name: CEP SDK
+        working-directory: .
+        run: make sdk-verify
+
       # ---- 无法在 CI 运行的部分 ----
       # 写成 step 而不是注释：让「跳过了什么」出现在每一次运行的日志里，
       # 而不是靠人记得。

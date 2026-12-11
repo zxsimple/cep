@@ -1,0 +1,823 @@
+{
+  "group": "prompt-assembly",
+  "description": "锁住 systemPrompt 的组装规则：稳定段按 Profile 声明顺序拼接（不排序、不去重、空段跳过、缺名回落 unnamed、可选来源标注），工具清单按声明顺序渲染（名称/通道/说明），口径常量与 require_source_uri 出现在对应工具下，MCP 工具带接入点。无工具时必须有明确的「没有取数能力」说明而不是空段。",
+  "target": "buildMountPlan",
+  "howToRun": "运行 buildMountPlan(profile, options)，比对 expect 里的键",
+  "baseProfile": {
+    "schema_version": 1,
+    "profile_name": "timeliness-analysis",
+    "spec_version": "1.0.0",
+    "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+    "stable_sections": [
+      {
+        "section": "role_and_constraints",
+        "content": "你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。",
+        "source": "prompt://cep/stable/role_and_constraints"
+      }
+    ],
+    "tools": [],
+    "providers": [],
+    "debug_fetch_endpoint": null
+  },
+  "cases": [
+    {
+      "id": "stable-order-as-declared",
+      "description": "稳定段必须按 Profile.stable_sections 的声明顺序拼接，不排序、不去重；段名 z_tail 在前、a_head 在后。",
+      "input": {
+        "profile": {
+          "stable_sections": [
+            {
+              "section": "z_tail",
+              "content": "尾部段正文",
+              "source": "prompt://cep/stable/z_tail"
+            },
+            {
+              "section": "a_head",
+              "content": "头部段正文",
+              "source": "prompt://cep/stable/a_head"
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## z_tail\n尾部段正文\n\n## a_head\n头部段正文\n\n## 可用工具与口径\n本场景未声明任何工具：没有任何取数能力可用。不得假设存在工具，也不得以通用能力替代取数；缺少数据时必须说明缺少取数通道。"
+      }
+    },
+    {
+      "id": "stable-empty-section-skipped",
+      "description": "空白正文的稳定段必须整段跳过（不留空标题），保留下来的正文首尾空白必须裁掉。",
+      "input": {
+        "profile": {
+          "stable_sections": [
+            {
+              "section": "empty",
+              "content": "   \n  ",
+              "source": null
+            },
+            {
+              "section": "kept",
+              "content": "  只保留这一段正文  ",
+              "source": null
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## kept\n只保留这一段正文\n\n## 可用工具与口径\n本场景未声明任何工具：没有任何取数能力可用。不得假设存在工具，也不得以通用能力替代取数；缺少数据时必须说明缺少取数通道。"
+      }
+    },
+    {
+      "id": "stable-missing-section-name",
+      "description": "稳定段没有 section 名时，标题必须回落为 unnamed，正文照常注入（不能因此丢段）。",
+      "input": {
+        "profile": {
+          "stable_sections": [
+            {
+              "section": "",
+              "content": "无名段正文",
+              "source": null
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## unnamed\n无名段正文\n\n## 可用工具与口径\n本场景未声明任何工具：没有任何取数能力可用。不得假设存在工具，也不得以通用能力替代取数；缺少数据时必须说明缺少取数通道。"
+      }
+    },
+    {
+      "id": "stable-source-annotation-on",
+      "description": "options.includeSectionSource 为 true 时，段标题必须追加「（来源 <source>）」；缺省 false 不带来源（避免污染提示词前缀）。",
+      "input": {
+        "profile": {},
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node",
+          "includeSectionSource": true
+        }
+      },
+      "expect": {
+        "systemPrompt": "## role_and_constraints（来源 prompt://cep/stable/role_and_constraints）\n你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。\n\n## 可用工具与口径\n本场景未声明任何工具：没有任何取数能力可用。不得假设存在工具，也不得以通用能力替代取数；缺少数据时必须说明缺少取数通道。"
+      }
+    },
+    {
+      "id": "tool-list-and-constraints",
+      "description": "工具清单按 Profile.tools 声明顺序逐个渲染（名称、通道、说明），口径常量 measure/definition_version/valid_from 逐行出现在对应工具下，require_source_uri 为 true 时追加取证要求，MCP 工具追加接入点 server 名。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标管理平台权威指标定义与数值；必须带口径版本。",
+              "constraints": {
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ],
+                "measure": "转运时效",
+                "definition_version": "v2.3",
+                "valid_from": "2026-11-01"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              },
+              "argument_defaults": {}
+            },
+            {
+              "name": "query_ontology",
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询业务实体与关系（本体平台）。",
+              "constraints": {
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "ontology:read:logistics",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "domain": "logistics/sc"
+              }
+            },
+            {
+              "name": "search_kb",
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "检索 KM/RAG 的 SOP 与历史案例。",
+              "constraints": {
+                "max_results": 5,
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "rag:read:kb",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "query": "{task}"
+              }
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## role_and_constraints\n你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。\n\n## 可用工具与口径\n只可使用下列工具；未列出的工具（含宿主自带的 Bash、Read、Write 等）对本场景一律不可用。\n\n- query_metric（通道 mcp）：查询指标管理平台权威指标定义与数值；必须带口径版本。\n  measure：转运时效\n  definition_version：v2.3\n  valid_from：2026-11-01\n  回答用到的每个事实都必须带 source_uri，否则视为未取证。\n  接入点：metric_platform（MCP）\n\n- query_ontology（通道 mcp）：查询业务实体与关系（本体平台）。\n  接入点：metric_platform（MCP）\n\n- search_kb（通道 mcp）：检索 KM/RAG 的 SOP 与历史案例。\n  回答用到的每个事实都必须带 source_uri，否则视为未取证。\n  接入点：metric_platform（MCP）"
+      }
+    },
+    {
+      "id": "tool-missing-description",
+      "description": "工具说明为空时渲染为「未提供说明」：模型靠 description 判断该不该调，留一个空尾巴等于没写。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "   ",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## role_and_constraints\n你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。\n\n## 可用工具与口径\n只可使用下列工具；未列出的工具（含宿主自带的 Bash、Read、Write 等）对本场景一律不可用。\n\n- query_metric（通道 mcp）：未提供说明\n  接入点：metric_platform（MCP）"
+      }
+    },
+    {
+      "id": "multi-measure-list",
+      "description": "constraints.measures 多于一条时必须展开成「本场景还固化了这些口径版本」清单，单条时不展开（单条已由 measure/definition_version 行承载）。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标",
+              "constraints": {
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  },
+                  {
+                    "measure": "异常滞留",
+                    "definition_version": "v1.0",
+                    "valid_from": "2026-10-01"
+                  }
+                ],
+                "measure": "转运时效",
+                "definition_version": "v2.3"
+              },
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## role_and_constraints\n你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。\n\n## 可用工具与口径\n只可使用下列工具；未列出的工具（含宿主自带的 Bash、Read、Write 等）对本场景一律不可用。\n\n- query_metric（通道 mcp）：查询指标\n  measure：转运时效\n  definition_version：v2.3\n  本场景还固化了这些口径版本，按问题涉及的指标取用：\n  - 转运时效 / v2.3 / 2026-11-01\n  - 异常滞留 / v1.0 / 2026-10-01\n  接入点：metric_platform（MCP）"
+      }
+    },
+    {
+      "id": "single-measure-not-listed",
+      "description": "constraints.measures 只有一条时不得展开成清单块，避免同一口径在提示词里出现两遍。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标",
+              "constraints": {
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## role_and_constraints\n你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。\n\n## 可用工具与口径\n只可使用下列工具；未列出的工具（含宿主自带的 Bash、Read、Write 等）对本场景一律不可用。\n\n- query_metric（通道 mcp）：查询指标\n  接入点：metric_platform（MCP）"
+      }
+    },
+    {
+      "id": "no-tools-still-explicit",
+      "description": "Profile 没有任何工具时 systemPrompt 仍必须包含「本场景未声明任何工具」的明确说明：空段会让模型以为工具说明丢了，从而用通用能力替代取数。",
+      "input": {
+        "profile": {
+          "tools": [],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## role_and_constraints\n你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。\n\n## 可用工具与口径\n本场景未声明任何工具：没有任何取数能力可用。不得假设存在工具，也不得以通用能力替代取数；缺少数据时必须说明缺少取数通道。"
+      }
+    },
+    {
+      "id": "no-stable-sections-no-tools",
+      "description": "稳定段与工具都为空时，systemPrompt 必须等于工具段正文（非空），不得返回空串。",
+      "input": {
+        "profile": {
+          "stable_sections": [],
+          "tools": [],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## 可用工具与口径\n本场景未声明任何工具：没有任何取数能力可用。不得假设存在工具，也不得以通用能力替代取数；缺少数据时必须说明缺少取数通道。"
+      }
+    },
+    {
+      "id": "skill-and-cli-listed-without-endpoint",
+      "description": "channel 为 skill / cli 的工具也要出现在工具清单里（模型需要知道有这个能力），但只有 mcp 工具带「接入点」行；cli 在只认 MCP 白名单的宿主里同时产生告警。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标管理平台权威指标定义与数值；必须带口径版本。",
+              "constraints": {
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ],
+                "measure": "转运时效",
+                "definition_version": "v2.3",
+                "valid_from": "2026-11-01"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              },
+              "argument_defaults": {}
+            },
+            {
+              "name": "recall_memory",
+              "provider_id": "openviking",
+              "channel": "skill",
+              "channel_config": {
+                "name": "cep-timeliness-analysis",
+                "path": "skills/cep-timeliness-analysis/SKILL.md",
+                "root_hint": "cep"
+              },
+              "description": "注入时效分析方法论文档正文。",
+              "constraints": {},
+              "argument_defaults": {}
+            },
+            {
+              "name": "cepctl_health",
+              "provider_id": "cli_tools",
+              "channel": "cli",
+              "channel_config": {
+                "command": "cepctl",
+                "args_template": "health"
+              },
+              "description": "检查 CEP 服务健康度。",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node",
+          "hostSupportsCli": false
+        }
+      },
+      "expect": {
+        "systemPrompt": "## role_and_constraints\n你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。\n\n## 可用工具与口径\n只可使用下列工具；未列出的工具（含宿主自带的 Bash、Read、Write 等）对本场景一律不可用。\n\n- query_metric（通道 mcp）：查询指标管理平台权威指标定义与数值；必须带口径版本。\n  measure：转运时效\n  definition_version：v2.3\n  valid_from：2026-11-01\n  回答用到的每个事实都必须带 source_uri，否则视为未取证。\n  接入点：metric_platform（MCP）\n\n- recall_memory（通道 skill）：注入时效分析方法论文档正文。\n\n- cepctl_health（通道 cli）：检查 CEP 服务健康度。",
+        "warnings": [
+          "工具 cepctl_health 的 channel 为 cli：宿主只接受 MCP 形态的工具白名单，该工具在本宿主里不会对模型可见。若需要它可用，请把该 Provider 改为 mcp 通道，或改用支持命令行通道的宿主。"
+        ]
+      }
+    },
+    {
+      "id": "unknown-channel-not-listed",
+      "description": "本运行时不认识的 channel（grpc）不得出现在工具清单里，同时必须产生一条告警说明它被跳过；此时清单回落为「未声明任何工具」。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "mystery_tool",
+              "channel": "grpc",
+              "channel_config": {},
+              "description": "不认识的通道",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "systemPrompt": "## role_and_constraints\n你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。\n\n## 可用工具与口径\n本场景未声明任何工具：没有任何取数能力可用。不得假设存在工具，也不得以通用能力替代取数；缺少数据时必须说明缺少取数通道。",
+        "warnings": [
+          "工具 mystery_tool 的 channel 取值 grpc 本运行时不认识，已跳过接入。"
+        ]
+      }
+    },
+    {
+      "id": "stable-sections-preserved-alongside-prompt",
+      "description": "MountPlan 必须同时给出拼接好的 systemPrompt 与保留分段结构的 stableSections。只给整段会把支持逐段注册的宿主降级（失去前缀缓存复用与单段替换能力），只给分段则只接受整段字符串的宿主无法直接使用。两者必须同源生成。",
+      "input": {
+        "profileDelta": {
+          "stable_sections": [
+            {
+              "section": "role_and_constraints",
+              "content": "你是时效分析助手。",
+              "source": "prompt://cep/stable/role"
+            },
+            {
+              "section": "output_discipline",
+              "content": "结论必须带来源 URI。",
+              "source": "prompt://cep/stable/discipline"
+            }
+          ],
+          "tools": []
+        },
+        "options": {}
+      },
+      "expect": {
+        "stableSections": [
+          {
+            "section": "role_and_constraints",
+            "content": "你是时效分析助手。",
+            "source": "prompt://cep/stable/role"
+          },
+          {
+            "section": "output_discipline",
+            "content": "结论必须带来源 URI。",
+            "source": "prompt://cep/stable/discipline"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stable-sections-order-identical-to-prompt",
+      "description": "stableSections 的顺序必须与 systemPrompt 里各段的出现顺序一致。两个字段如果顺序不同，宿主按分段注册与按整段使用会得到不同的提示词——同一份 Profile 在两种宿主上行为不一致，而这正是 SDK 要消灭的问题。",
+      "input": {
+        "profileDelta": {
+          "stable_sections": [
+            {
+              "section": "z_tail",
+              "content": "尾段。",
+              "source": "s://z"
+            },
+            {
+              "section": "a_head",
+              "content": "首段。",
+              "source": "s://a"
+            }
+          ],
+          "tools": []
+        },
+        "options": {}
+      },
+      "expect": {
+        "stableSections": [
+          {
+            "section": "z_tail",
+            "content": "尾段。",
+            "source": "s://z"
+          },
+          {
+            "section": "a_head",
+            "content": "首段。",
+            "source": "s://a"
+          }
+        ],
+        "systemPromptContainsInOrder": [
+          "尾段。",
+          "首段。"
+        ]
+      }
+    },
+    {
+      "id": "stable-sections-empty-content-dropped",
+      "description": "空正文的稳定段不得出现在 stableSections 里，也不能在 systemPrompt 里留一个空标题。留空标题会让模型以为「这一段本来该有内容但丢了」，而实际是配置里就没写——两种情况的处置完全不同。",
+      "input": {
+        "profileDelta": {
+          "stable_sections": [
+            {
+              "section": "real",
+              "content": "有内容。",
+              "source": "s://r"
+            },
+            {
+              "section": "blank",
+              "content": "   ",
+              "source": "s://b"
+            }
+          ],
+          "tools": []
+        },
+        "options": {}
+      },
+      "expect": {
+        "stableSections": [
+          {
+            "section": "real",
+            "content": "有内容。",
+            "source": "s://r"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,1092 @@
+{
+  "group": "server-aggregation",
+  "description": "锁住「按接入端点聚合」的规则：同一 provider 的多个工具只产生一个 mcpServers 条目；不同端点（含仅 root_hint 不同）绝不合并；清洗后同名的不同端点必须加端点指纹后缀；合并后的条目名取 Provider 名字典序最小者，使计划与工具顺序无关。合并规则：用例的 input.profile 与文件顶层 baseProfile 做浅合并（同名字段整体替换，数组不递归合并）。",
+  "target": "buildMountPlan",
+  "howToRun": "运行 buildMountPlan(profile, options)，比对 expect 里的键",
+  "baseProfile": {
+    "schema_version": 1,
+    "profile_name": "timeliness-analysis",
+    "spec_version": "1.0.0",
+    "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+    "stable_sections": [
+      {
+        "section": "role_and_constraints",
+        "content": "你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。",
+        "source": "prompt://cep/stable/role_and_constraints"
+      }
+    ],
+    "tools": [],
+    "providers": [],
+    "debug_fetch_endpoint": null
+  },
+  "cases": [
+    {
+      "id": "three-tools-one-server",
+      "description": "三个工具指向同一个接入端点（同一 transport/command/args/root_hint）时只产生一个 mcpServers 条目，名字取组内 Provider 名字典序最小者（metric_platform）；否则会拉起三个同样的进程，Provider 会话被打散且退出时残留孤儿进程。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标管理平台权威指标定义与数值；必须带口径版本。",
+              "constraints": {
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ],
+                "measure": "转运时效",
+                "definition_version": "v2.3",
+                "valid_from": "2026-11-01"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              },
+              "argument_defaults": {}
+            },
+            {
+              "name": "query_ontology",
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询业务实体与关系（本体平台）。",
+              "constraints": {
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "ontology:read:logistics",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "domain": "logistics/sc"
+              }
+            },
+            {
+              "name": "search_kb",
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "检索 KM/RAG 的 SOP 与历史案例。",
+              "constraints": {
+                "max_results": 5,
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "rag:read:kb",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "query": "{task}"
+              }
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric",
+          "mcp__metric_platform__query_ontology",
+          "mcp__metric_platform__search_kb"
+        ]
+      }
+    },
+    {
+      "id": "different-endpoints-two-servers",
+      "description": "接入端点不同（args 不同）的工具绝对不能合并：必须产出两个 mcpServers 条目，各自指向自己的脚本；合错了会把工具路由到错进程、取到错数据源且毫无报错。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标管理平台权威指标定义与数值；必须带口径版本。",
+              "constraints": {
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ],
+                "measure": "转运时效",
+                "definition_version": "v2.3",
+                "valid_from": "2026-11-01"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              },
+              "argument_defaults": {}
+            },
+            {
+              "name": "query_entity",
+              "provider_id": "ontology_other",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "other-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "另一个端点的本体查询",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology_other",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "other-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          },
+          "ontology_other": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/other-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric",
+          "mcp__ontology_other__query_entity"
+        ]
+      }
+    },
+    {
+      "id": "root-hint-participates-in-signature",
+      "description": "相对路径相同但 root_hint 不同的两个端点必须视为不同服务（锚定后是两份不同的脚本），产出两个条目；把 root_hint 排除在指纹外会静默合并到同一个进程。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            },
+            {
+              "name": "query_metric_runtime",
+              "provider_id": "metric_platform_runtime",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "runtime"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "metric_platform_runtime",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "runtime"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          },
+          "metric_platform_runtime": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/runtime/mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric",
+          "mcp__metric_platform_runtime__query_metric_runtime"
+        ]
+      }
+    },
+    {
+      "id": "sanitized-name-collision-gets-fingerprint",
+      "description": "两个不同端点清洗后同名（\"a b\" 与 \"a_b\" 都变成 a_b）时必须追加接入端点指纹后缀（a_b__<8 位十六进制>）区分：直接靠对象覆盖会让一组的工具被路由到另一组的进程，取到错数据源却不报错。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "tool_a",
+              "provider_id": "a b",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "/srv/a.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            },
+            {
+              "name": "tool_b",
+              "provider_id": "a_b",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "/srv/b.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "a b",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "/srv/a.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "a_b",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "/srv/b.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "a_b": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/a.js"
+            ],
+            "env": {}
+          },
+          "a_b__cafa3589": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/b.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__a_b__cafa3589__tool_b",
+          "mcp__a_b__tool_a"
+        ]
+      }
+    },
+    {
+      "id": "merged-name-is-lexicographic-min",
+      "description": "同一端点被多个 Provider 引用时，条目名取 Provider 名字典序最小者（alpha 而不是先出现的 zeta）：这样同一份 Profile 换个工具顺序也得到同一个名字。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_z",
+              "provider_id": "zeta",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "/srv/z.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            },
+            {
+              "name": "query_a",
+              "provider_id": "alpha",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "/srv/z.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "zeta",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "/srv/z.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "alpha",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "/srv/z.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "alpha": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/z.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__alpha__query_a",
+          "mcp__alpha__query_z"
+        ]
+      }
+    },
+    {
+      "id": "tool-order-does-not-change-plan",
+      "description": "把同一个 Profile 的工具顺序与 Provider 顺序全部倒过来，mcpServers 与 allowedTools 必须逐字段相同：确定性是「同一份配置两次构建结果一致」的前提，也是提示词缓存能命中的前提。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "search_kb",
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "检索 KM/RAG 的 SOP 与历史案例。",
+              "constraints": {
+                "max_results": 5,
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "rag:read:kb",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "query": "{task}"
+              }
+            },
+            {
+              "name": "query_ontology",
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询业务实体与关系（本体平台）。",
+              "constraints": {
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "ontology:read:logistics",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "domain": "logistics/sc"
+              }
+            },
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标管理平台权威指标定义与数值；必须带口径版本。",
+              "constraints": {
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ],
+                "measure": "转运时效",
+                "definition_version": "v2.3",
+                "valid_from": "2026-11-01"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              },
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric",
+          "mcp__metric_platform__query_ontology",
+          "mcp__metric_platform__search_kb"
+        ]
+      }
+    },
+    {
+      "id": "provider-unresolved-endpoint-name",
+      "description": "旧 Profile 没有 providers[] 也没有 provider_id 时，必须按接入端点指纹造一个稳定名字（endpoint_<8 位十六进制>）继续聚合，而不是退回「一个工具一个进程」。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "endpoint_113b071e": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__endpoint_113b071e__query_metric"
+        ]
+      }
+    },
+    {
+      "id": "provider-only-skill-completed",
+      "description": "只出现在 providers[] 上、没有任何工具引用的 skill 通道 Provider 也必须补进 skills（Skill 不是工具，只能从 Provider 维度发现）；漏掉它等于漏掉一整段本该在上下文里的行为指引。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标管理平台权威指标定义与数值；必须带口径版本。",
+              "constraints": {
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ],
+                "measure": "转运时效",
+                "definition_version": "v2.3",
+                "valid_from": "2026-11-01"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              },
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "openviking",
+              "channel": "skill",
+              "channel_config": {
+                "name": "cep-timeliness-analysis",
+                "path": "skills/cep-timeliness-analysis/SKILL.md",
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ],
+        "skills": [
+          {
+            "name": "cep-timeliness-analysis",
+            "path": "/srv/cep/skills/cep-timeliness-analysis/SKILL.md",
+            "providerKey": "openviking"
+          }
+        ]
+      }
+    },
+    {
+      "id": "allowed-tools-carry-server-name",
+      "description": "白名单里的工具名必须与 mcpServers 的条目名逐字对应（mcp__<server>__<tool>）：前缀写错时模型调用会解析失败，而错误信息只出现一个不存在的工具名。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标管理平台权威指标定义与数值；必须带口径版本。",
+              "constraints": {
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ],
+                "measure": "转运时效",
+                "definition_version": "v2.3",
+                "valid_from": "2026-11-01"
+              },
+              "authz": {
+                "scope": "metric:read:sc",
+                "readonly": true
+              },
+              "argument_defaults": {}
+            },
+            {
+              "name": "query_ontology",
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询业务实体与关系（本体平台）。",
+              "constraints": {
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "ontology:read:logistics",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "domain": "logistics/sc"
+              }
+            },
+            {
+              "name": "search_kb",
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "检索 KM/RAG 的 SOP 与历史案例。",
+              "constraints": {
+                "max_results": 5,
+                "require_source_uri": true,
+                "measures": [
+                  {
+                    "measure": "转运时效",
+                    "definition_version": "v2.3",
+                    "valid_from": "2026-11-01"
+                  }
+                ]
+              },
+              "authz": {
+                "scope": "rag:read:kb",
+                "readonly": true
+              },
+              "argument_defaults": {
+                "query": "{task}"
+              }
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "ontology",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "provider_id": "rag",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric",
+          "mcp__metric_platform__query_ontology",
+          "mcp__metric_platform__search_kb"
+        ]
+      }
+    }
+  ]
+}

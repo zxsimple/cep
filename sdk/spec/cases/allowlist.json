@@ -1,0 +1,125 @@
+{
+  "group": "allowlist",
+  "description": "锁住白名单生成规则：只保留 mcp__<server>__<tool> 形态的工具名，去重并按字典序排序；宿主自带工具、skill / cli 通道的工具、形态不完整的名字一律丢弃。白名单是默认拒绝的安全边界，不是便利选项。",
+  "target": "buildAllowlist",
+  "howToRun": "运行 buildAllowlist(plan)，比对 expect 里的键",
+  "cases": [
+    {
+      "id": "sorted-mcp-tools",
+      "description": "白名单必须按字典序升序输出：宿主侧比较白名单时顺序不稳定会让「行为相同但结果不同」的差异无法解释。",
+      "input": {
+        "plan": {
+          "allowedTools": [
+            "mcp__metric_platform__query_metric",
+            "mcp__metric_platform__query_ontology",
+            "mcp__metric_platform__search_kb"
+          ]
+        }
+      },
+      "expect": {
+        "allowedTools": [
+          "mcp__metric_platform__query_metric",
+          "mcp__metric_platform__query_ontology",
+          "mcp__metric_platform__search_kb"
+        ]
+      }
+    },
+    {
+      "id": "dedupe",
+      "description": "重复出现（同一 server 同一 tool）必须去重，只留一份。",
+      "input": {
+        "plan": {
+          "allowedTools": [
+            "mcp__metric_platform__query_metric",
+            "mcp__metric_platform__query_metric"
+          ]
+        }
+      },
+      "expect": {
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ]
+      }
+    },
+    {
+      "id": "host-tools-dropped",
+      "description": "宿主自带工具（Bash、Read、TodoWrite）不是 MCP 形态，绝不能进白名单：白名单是「默认拒绝」的落点，混进一个 Bash 就等于把只读分析助手变成了有 shell 的机器。",
+      "input": {
+        "plan": {
+          "allowedTools": [
+            "Bash",
+            "Read",
+            "TodoWrite",
+            "mcp__metric_platform__query_metric"
+          ]
+        }
+      },
+      "expect": {
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ]
+      }
+    },
+    {
+      "id": "malformed-mcp-names-dropped",
+      "description": "形态不完整的名字（mcp____、mcp__a__、mcp__a、mcp__a__b__c、含空格）必须全部丢弃：它们要么解析不到 server，要么指向不存在的工具。",
+      "input": {
+        "plan": {
+          "allowedTools": [
+            "mcp____",
+            "mcp__a__",
+            "mcp__a",
+            "mcp__a__b__c",
+            "mcp__a b__c",
+            "mcp__ok__tool"
+          ]
+        }
+      },
+      "expect": {
+        "allowedTools": [
+          "mcp__ok__tool"
+        ]
+      }
+    },
+    {
+      "id": "empty-plan",
+      "description": "接入计划没有 allowedTools 时返回空数组（不是 null、不抛错）：空白名单是合法状态，表示本场景没有可用工具。",
+      "input": {
+        "plan": {
+          "allowedTools": []
+        }
+      },
+      "expect": {
+        "allowedTools": []
+      }
+    },
+    {
+      "id": "null-plan",
+      "description": "plan 为 null 时也必须返回空数组：适配器在挂载失败时可能拿到 null，不能因此崩在自检里。",
+      "input": {
+        "plan": null
+      },
+      "expect": {
+        "allowedTools": []
+      }
+    },
+    {
+      "id": "skill-and-cli-never-listed",
+      "description": "skill 与 cli 通道的工具不在白名单里（它们不是 MCP 工具）：即便有人误把工具名塞进 allowedTools，只要不是 mcp__<server>__<tool> 形态就必须丢弃。",
+      "input": {
+        "plan": {
+          "allowedTools": [
+            "recall_memory",
+            "cepctl_health",
+            "mcp__metric_platform__query_metric"
+          ]
+        }
+      },
+      "expect": {
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,1084 @@
+{
+  "group": "channel-dispatch",
+  "description": "锁住 channel 四种取值（mcp / skill / cli / http）各自的翻译结果与失败情形：mcp 按 transport 产出 stdio 或 http 描述（含路径锚定、env 合并、args 清洗），skill 只产出正文条目且不可调用，cli 产出命令行描述且在不支持的宿主里告警，http 只登记调试地址并告警。合并规则：用例的 input.profile 与文件顶层 baseProfile 做浅合并（同名字段整体替换，数组不递归合并）。",
+  "target": "buildMountPlan",
+  "howToRun": "运行 buildMountPlan(profile, options)，比对 expect 里的键",
+  "baseProfile": {
+    "schema_version": 1,
+    "profile_name": "timeliness-analysis",
+    "spec_version": "1.0.0",
+    "spec_hash": "sha256:bbac6db5b153cefc106b553163e2f2b19fdee9d47ddec5d6400ae3fb4dd5e58b",
+    "stable_sections": [
+      {
+        "section": "role_and_constraints",
+        "content": "你是时效分析助手。回答必须带来源 URI；证据与假设必须分开。",
+        "source": "prompt://cep/stable/role_and_constraints"
+      }
+    ],
+    "tools": [],
+    "providers": [],
+    "debug_fetch_endpoint": null
+  },
+  "cases": [
+    {
+      "id": "mcp-stdio-basic",
+      "description": "channel=mcp 且 transport=stdio：必须产出 {transport:\"stdio\", command, args, env:{}}，裸名 node 换成 options.nodeExecutable，args 里的相对路径按 root_hint 锚定成绝对路径，白名单为 mcp__<server>__<tool>。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "mcp-stdio-without-options",
+      "description": "options 未提供根目录与 node 可执行文件时，command 与 args 必须原样保留（SDK 不猜宿主环境）：解析是适配器的职责，不是核心的副作用，否则同一份输入在不同机器上得到不同计划。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "mcp-stdio-no-root-hint",
+      "description": "channel_config 没有 root_hint 时不得锚定相对路径（没有锚点就无从判断根目录），args 原样保留；command 部分仍按 options.nodeExecutable 解析。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ]
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ]
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "mcp-unknown-root-hint",
+      "description": "root_hint 在 options.pathRoots 里没有对应根目录时必须抛 MountConfigError 并点名 root_hint，不许猜一个根：猜错会读到另一个碰巧存在的同名文件。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "x/server.js"
+                ],
+                "root_hint": "unknown_root"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "MountConfigError",
+          "messageIncludes": [
+            "root_hint",
+            "unknown_root"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mcp-stdio-env-merge",
+      "description": "env 必须由「channel_config.env（只取字符串值）+ options.providerEnv」合并，providerEnv 覆盖同名声明值、空串被丢弃；不得自动注入 PATH/HOME，更不得下发宿主凭据（ANTHROPIC_API_KEY 等）——这是安全边界。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep",
+                "env": {
+                  "LOG_LEVEL": "info",
+                  "PROVIDER_TOKEN": "declared",
+                  "DROPPED": 42
+                }
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node",
+          "providerEnv": {
+            "PROVIDER_TOKEN": "injected",
+            "CEP_SCENE": "timeliness-analysis",
+            "EMPTY": ""
+          }
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {
+              "LOG_LEVEL": "info",
+              "PROVIDER_TOKEN": "injected",
+              "CEP_SCENE": "timeliness-analysis"
+            }
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "mcp-stdio-args-non-string",
+      "description": "args 里的非字符串项必须被丢弃（42、null 不能变成 \"42\"、\"null\" 塞给子进程），开关类参数原样保留、不被当路径拼坏。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js",
+                  42,
+                  null,
+                  "--mode",
+                  "readonly"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js",
+              "--mode",
+              "readonly"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "mcp-http-basic",
+      "description": "channel=mcp 且 transport=http：必须产出 {transport:\"http\", url}，不带 command/args/env；白名单同样是 mcp__<server>__<tool>。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "http",
+                "url": "https://mcp.example.com/v1"
+              },
+              "description": "查询指标",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "http",
+                "url": "https://mcp.example.com/v1"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "http",
+            "url": "https://mcp.example.com/v1"
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "mcp-http-missing-url",
+      "description": "transport=http 但 url 为空必须抛 MountConfigError：没有地址就无法建立连接，宁可拒绝也不产出一个连不上的条目。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "http",
+                "url": "   "
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "MountConfigError",
+          "messageIncludes": [
+            "url"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mcp-missing-transport",
+      "description": "channel=mcp 但 channel_config 没有 transport 必须抛 MountConfigError：猜错会得到永远连不上的挂载。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "command": "node",
+                "args": [
+                  "x.js"
+                ]
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "MountConfigError",
+          "messageIncludes": [
+            "transport"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mcp-unknown-transport",
+      "description": "transport 只认 stdio 与 http，其它取值（sse）必须抛 MountConfigError 并在信息里列出合法取值。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "sse",
+                "url": "https://example.com/sse"
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "MountConfigError",
+          "messageIncludes": [
+            "stdio",
+            "http"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mcp-stdio-missing-command",
+      "description": "transport=stdio 但 command 为空必须抛 MountConfigError：没有可执行文件就拉不起 MCP 服务端。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "args": [
+                  "x.js"
+                ]
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "MountConfigError",
+          "messageIncludes": [
+            "command"
+          ]
+        }
+      }
+    },
+    {
+      "id": "skill-basic",
+      "description": "channel=skill 只注入正文：产出 {name, path, providerKey}，path 按 root_hint 锚定；它不得出现在 allowedTools 里（Skill 没有 invoke，不可调用），也不产生 mcpServers 条目。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "recall_memory",
+              "provider_id": "openviking",
+              "channel": "skill",
+              "channel_config": {
+                "name": "cep-timeliness-analysis",
+                "path": "skills/cep-timeliness-analysis/SKILL.md",
+                "root_hint": "cep"
+              },
+              "description": "注入时效分析方法论文档正文。",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "openviking",
+              "channel": "skill",
+              "channel_config": {
+                "name": "cep-timeliness-analysis",
+                "path": "skills/cep-timeliness-analysis/SKILL.md",
+                "root_hint": "cep"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {},
+        "allowedTools": [],
+        "skills": [
+          {
+            "name": "cep-timeliness-analysis",
+            "path": "/srv/cep/skills/cep-timeliness-analysis/SKILL.md",
+            "providerKey": "openviking"
+          }
+        ],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "skill-missing-name-and-path",
+      "description": "channel=skill 但 name 与 path 都为空必须抛 MountConfigError：宿主既不知道挂哪份 Skill 也不知道去哪读，等于这条能力不存在。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "recall_memory",
+              "provider_id": "openviking",
+              "channel": "skill",
+              "channel_config": {
+                "name": "",
+                "path": ""
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "MountConfigError",
+          "messageIncludes": [
+            "skill"
+          ]
+        }
+      }
+    },
+    {
+      "id": "cli-basic",
+      "description": "channel=cli 产出 {name, providerKey, command, argsTemplate}，不产生 mcpServers 条目、不进入 MCP 白名单；options.hostSupportsCli 缺省为 true 时不告警。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "cepctl_health",
+              "provider_id": "cli_tools",
+              "channel": "cli",
+              "channel_config": {
+                "command": "cepctl",
+                "args_template": "health --scene {scene}"
+              },
+              "description": "检查 CEP 服务健康度。",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "cli_tools",
+              "channel": "cli",
+              "channel_config": {
+                "command": "cepctl",
+                "args_template": "health --scene {scene}"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {},
+        "allowedTools": [],
+        "skills": [],
+        "cliTools": [
+          {
+            "name": "cepctl_health",
+            "providerKey": "cli_tools",
+            "command": "cepctl",
+            "argsTemplate": "health --scene {scene}"
+          }
+        ],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "cli-on-mcp-only-host-warns",
+      "description": "只认 MCP 白名单的宿主（options.hostSupportsCli=false）里，cli 工具必须产生一条明确告警：它不会对模型可见。静默跳过会让人以为配置写错的是模型而不是通道。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "cepctl_health",
+              "provider_id": "cli_tools",
+              "channel": "cli",
+              "channel_config": {
+                "command": "cepctl",
+                "args_template": "health --scene {scene}"
+              },
+              "description": "检查 CEP 服务健康度。",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "cli_tools",
+              "channel": "cli",
+              "channel_config": {
+                "command": "cepctl",
+                "args_template": "health --scene {scene}"
+              }
+            }
+          ]
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node",
+          "hostSupportsCli": false
+        }
+      },
+      "expect": {
+        "mcpServers": {},
+        "allowedTools": [],
+        "skills": [],
+        "cliTools": [
+          {
+            "name": "cepctl_health",
+            "providerKey": "cli_tools",
+            "command": "cepctl",
+            "argsTemplate": "health --scene {scene}"
+          }
+        ],
+        "debugEndpoint": null,
+        "warnings": [
+          "工具 cepctl_health 的 channel 为 cli：宿主只接受 MCP 形态的工具白名单，该工具在本宿主里不会对模型可见。若需要它可用，请把该 Provider 改为 mcp 通道，或改用支持命令行通道的宿主。"
+        ]
+      }
+    },
+    {
+      "id": "cli-missing-command",
+      "description": "channel=cli 但 command 为空必须抛 MountConfigError：没有命令就无法以命令行方式接入。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "cepctl_health",
+              "provider_id": "cli_tools",
+              "channel": "cli",
+              "channel_config": {
+                "command": "   "
+              },
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "MountConfigError",
+          "messageIncludes": [
+            "cli",
+            "command"
+          ]
+        }
+      }
+    },
+    {
+      "id": "http-debug-channel",
+      "description": "channel=http 是调试通道：工具不产生 mcpServers 条目、不进入白名单，debugEndpoint 取 Profile.debug_fetch_endpoint；同时必须产生告警说明它是调试通道而不是主链路。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "fetch_context_debug",
+              "provider_id": "cep_proxy",
+              "channel": "http",
+              "channel_config": {},
+              "description": "经 CEP 代理取数的调试通道。",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [
+            {
+              "provider_id": "cep_proxy",
+              "channel": "http",
+              "channel_config": {}
+            }
+          ],
+          "debug_fetch_endpoint": "http://127.0.0.1:8010/v1/context/resolve"
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {},
+        "allowedTools": [],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": "http://127.0.0.1:8010/v1/context/resolve",
+        "warnings": [
+          "工具 fetch_context_debug 的 channel 为 http：该通道只经 CEP 代理读取，属于调试通道，不进入白名单。"
+        ]
+      }
+    },
+    {
+      "id": "http-debug-endpoint-null",
+      "description": "Profile 没有 debug_fetch_endpoint（或为空串）时，plan.debugEndpoint 必须是 null 而不是空串：适配器据此判断「没有调试通道可登记」。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "fetch_context_debug",
+              "provider_id": "cep_proxy",
+              "channel": "http",
+              "channel_config": {},
+              "description": "经 CEP 代理取数的调试通道。",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": [],
+          "debug_fetch_endpoint": null
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {},
+        "allowedTools": [],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": [
+          "工具 fetch_context_debug 的 channel 为 http：该通道只经 CEP 代理读取，属于调试通道，不进入白名单。"
+        ]
+      }
+    },
+    {
+      "id": "unknown-channel-skipped",
+      "description": "不认识的 channel 必须整条跳过并告警（不得猜成 mcp 去起进程），告警里要带工具名与原始取值。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "mystery_tool",
+              "channel": "grpc",
+              "channel_config": {},
+              "description": "",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {},
+        "allowedTools": [],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": [
+          "工具 mystery_tool 的 channel 取值 grpc 本运行时不认识，已跳过接入。"
+        ]
+      }
+    },
+    {
+      "id": "missing-tool-name-skipped",
+      "description": "没有 name 的工具（含只有空白名字）必须跳过并告警：它在宿主侧无法被调用，也不能占一个 mcpServers 条目。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            },
+            {
+              "name": "  ",
+              "channel": "mcp",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              }
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {},
+        "allowedTools": [],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": [
+          "Profile 里有一个工具没有 name，已跳过：它在宿主侧无法被调用。",
+          "Profile 里有一个工具没有 name，已跳过：它在宿主侧无法被调用。"
+        ]
+      }
+    },
+    {
+      "id": "channel-defaults-to-mcp",
+      "description": "channel 缺失或为空串时按 mcp 处理（向后兼容旧 Profile），提示词里通道也渲染成 mcp。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "channel_config": {
+                "transport": "stdio",
+                "command": "node",
+                "args": [
+                  "mcp-server/src/server.js"
+                ],
+                "root_hint": "cep"
+              },
+              "description": "查询指标",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {
+          "pathRoots": {
+            "cep": "/srv/cep",
+            "runtime": "/srv/cep/runtime"
+          },
+          "nodeExecutable": "/usr/local/bin/node"
+        }
+      },
+      "expect": {
+        "mcpServers": {
+          "metric_platform": {
+            "transport": "stdio",
+            "command": "/usr/local/bin/node",
+            "args": [
+              "/srv/cep/mcp-server/src/server.js"
+            ],
+            "env": {}
+          }
+        },
+        "allowedTools": [
+          "mcp__metric_platform__query_metric"
+        ],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": null,
+        "warnings": []
+      }
+    },
+    {
+      "id": "channel-and-config-both-missing-falls-back-to-http",
+      "description": "channel 与 channel_config 都缺失时按 http（经 CEP 代理取数），不是 mcp。这两种缺失的信息量不同：channel_config 在时能直接连，要按 mcp；两者都不在时没有任何接入描述，声称 mcp 只会得到「缺 transport」的错误——把「不知道」硬说成「知道，是 mcp」。http 是唯一确定可行的通路。这也是改造前的历史行为，旧 Profile 靠它才能继续工作。",
+      "input": {
+        "profile": {
+          "tools": [
+            {
+              "name": "query_metric",
+              "provider_id": "metric_platform",
+              "description": "查询指标",
+              "constraints": {},
+              "argument_defaults": {}
+            }
+          ],
+          "providers": []
+        },
+        "options": {}
+      },
+      "expect": {
+        "mcpServers": {},
+        "allowedTools": [],
+        "skills": [],
+        "cliTools": [],
+        "debugEndpoint": "/v1/providers/metric_platform/read"
+      }
+    }
+  ]
+}
