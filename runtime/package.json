@@ -1,6 +1,7 @@
 {
   "name": "@cep/cep-runtime",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "CEP 参考 Agent Runtime 的 DSH bundle：挂载 cep-context 插件，挂载期拉取场景 Profile，之后本地执行稳定段、工具集、回合段、场景解析与账本。",

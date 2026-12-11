@@ -31,7 +31,7 @@
   "bugs": {
     "url": "https://github.com/zxsimple/cep/issues"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=20"
   }

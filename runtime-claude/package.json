@@ -1,6 +1,7 @@
 {
   "name": "@cep/cep-runtime-claude",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "基于 Claude Agent SDK 的 CEP Agent 运行时：按 Profile 下发的接入方式挂载 Skill、MCP 与 CLI，不自取数据。",

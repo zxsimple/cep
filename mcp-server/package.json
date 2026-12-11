@@ -10,7 +10,7 @@
     "context-engineering",
     "stdio"
   ],
-  "license": "UNLICENSED",
+  "license": "MIT",
   "bin": {
     "cep-mcp-server": "./src/server.js"
   },

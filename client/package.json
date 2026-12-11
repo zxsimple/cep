@@ -1,6 +1,7 @@
 {
   "name": "cep-client",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "CEP 企业统一上下文工程平台的 TypeScript 客户端与契约类型生成。",

@@ -1,87 +1,89 @@
-# CEP Claude Runtime（runtime-claude）
+# CEP Claude Runtime (runtime-claude)
 
-基于 **Claude Agent SDK** 的 CEP Agent 运行时。它从 CEP 取一次场景 Profile，之后自持执行：稳定段直接作为 system prompt，`channel_config` 直接翻译成宿主原生接入方式（MCP server / Skill 路径 / CLI 命令），用 SDK 自己的 MCP 客户端直连 Provider——**给接入方式，不代取数据**。
+**English** | [中文](README.zh-CN.md)
 
-- 包名：`@cep/cep-runtime-claude`
-- 实测安装版本：`@anthropic-ai/claude-agent-sdk@0.3.337`（`node_modules` 内实际版本，非声明值）
-- Node：>= 20（本机实测 v24.22.3）
-- 依赖形态：**有 pnpm 依赖**（与同仓库零依赖的 `runtime/` 不同）
+A CEP Agent runtime built on the **Claude Agent SDK**. It fetches a scene Profile from CEP once, then executes on its own: the stable section becomes the system prompt directly, `channel_config` is translated directly into the host's native ingest mechanism (MCP server / Skill path / CLI command), and the SDK's own MCP client connects straight to the Provider — **it supplies the connection mechanism, it does not fetch data on the agent's behalf**.
+
+- Package name: `@cep/cep-runtime-claude`
+- Installed version measured locally: `@anthropic-ai/claude-agent-sdk@0.3.337` (the version actually inside `node_modules`, not the declared value)
+- Node: >= 20 (v24.22.3 measured on this machine)
+- Dependency shape: **has pnpm dependencies** (unlike the zero-dependency `runtime/` in the same repo)
 
 ---
 
-## 一、这个 Runtime 与 `runtime/`（DSH）的区别
+## 1. How this runtime differs from `runtime/` (DSH)
 
-两套 Runtime 并列存在，不是替换关系。
+The two runtimes exist side by side; neither replaces the other.
 
-| 维度 | `runtime/`（DSH 宿主） | `runtime-claude/`（本包） |
+| Dimension | `runtime/` (DSH host) | `runtime-claude/` (this package) |
 | --- | --- | --- |
-| 宿主 | DeepSeek Harness 内核 | Claude Agent SDK 自带 CLI 子进程 |
-| 依赖 | 零依赖，`node` 直接跑 | `pnpm install` 装 `@anthropic-ai/claude-agent-sdk` |
-| Profile 契约 | `GET /v1/profiles/{scene}` | **同一份契约，逐字段相同** |
-| 工具接入方式 | 宿主自己的 MCP 客户端 | SDK 的 `options.mcpServers` |
-| 账本字段 | CEP Manifest | **同一套字段**（可直接批量回传） |
-| 代码关系 | — | **刻意不 import `runtime/`** |
+| Host | DeepSeek Harness kernel | The CLI subprocess shipped with the Claude Agent SDK |
+| Dependencies | Zero dependencies, `node` runs it directly | `pnpm install` pulls in `@anthropic-ai/claude-agent-sdk` |
+| Profile contract | `GET /v1/profiles/{scene}` | **The same contract, field for field** |
+| Tool ingest | The host's own MCP client | The SDK's `options.mcpServers` |
+| Ledger fields | CEP Manifest | **The same set of fields** (can be batched back directly) |
+| Code relationship | — | **Deliberately does not import `runtime/`** |
 
-「工具接入方式相同」指的是**设计**相同：两边都把 `channel_config` 当「怎么接」的说明，都按 `root_hint` 把相对路径锚定成本机绝对路径，都用宿主原生 MCP 客户端直连 Provider，都不经 CEP 代理取数。
+**The same tool ingest mechanism** refers to the same **design**: both treat `channel_config` as the statement of how to connect, both anchor relative paths to absolute local paths via `root_hint`, both connect straight to the Provider with the host's native MCP client, and neither fetches data through the CEP proxy.
 
-「刻意不 import」是硬要求：一套装不上不能把另一套带崩。因此 `profile-client`、`system-prompt`、`mcp-mount`、`manifest-ledger` 在本目录下各自独立实现了一份，行为对齐、代码不共享。
+**Deliberately no import** is a hard requirement: one failing to install must not take the other down. So `profile-client`, `system-prompt`, `mcp-mount` and `manifest-ledger` each have their own implementation in this directory — behaviour aligned, code not shared.
 
 ---
 
-## 二、安装与运行
+## 2. Install and run
 
 ```bash
-# 1. 安装依赖（或用 make claude-install）
+# 1. Install dependencies (or use make claude-install)
 cd runtime-claude
 node /path/to/pnpm.mjs install
 
-# 2. 跑测试（38 条，node:test，不需要真实 CEP，也不起 CLI）
-make claude-test          # 等价：node --test test/*.test.mjs
+# 2. Run the tests (38 cases, node:test; no real CEP, no CLI started)
+make claude-test          # equivalent: node --test test/*.test.mjs
 
-# 3. 跑演示（五阶段；阶段 4 需要真实凭据，见第三节）
+# 3. Run the demo (five stages; stage 4 needs real credentials, see section 3)
 make claude-demo
 
-# 4. 完整校验（安装 + 测试 + 演示，演示允许退出码 2）
+# 4. Full verification (install + tests + demo; the demo may exit with code 2)
 make claude-verify
 ```
 
-前置条件：CEP 服务在 `CEP_BASE_URL`（默认 `http://127.0.0.1:8010`）可访问，或本地已有该场景的 Profile 缓存。
+Prerequisite: the CEP service is reachable at `CEP_BASE_URL` (default `http://127.0.0.1:8010`), or a Profile cache for that scene already exists locally.
 
-可用环境变量：
+Available environment variables:
 
-| 变量 | 默认值 | 说明 |
+| Variable | Default | Notes |
 | --- | --- | --- |
-| `CEP_BASE_URL` | `http://127.0.0.1:8010` | CEP 服务地址 |
-| `CEP_SCENE` | `timeliness-analysis` | 场景名 |
-| `CEP_PRINCIPAL` | `sub:u-cep-runtime-claude@sf` | 主体引用 |
-| `CEP_SCOPES` | 见 `scripts/demo.mjs` | 能力域 scope 列表 |
-| `CEP_CLAUDE_HOME` | `<cep>/.cep-runtime/claude-runtime` | 隔离 home（Profile 缓存与账本） |
+| `CEP_BASE_URL` | `http://127.0.0.1:8010` | CEP service address |
+| `CEP_SCENE` | `timeliness-analysis` | Scene name |
+| `CEP_PRINCIPAL` | `sub:u-cep-runtime-claude@sf` | Principal reference |
+| `CEP_SCOPES` | see `scripts/demo.mjs` | Capability-domain scope list |
+| `CEP_CLAUDE_HOME` | `<cep>/.cep-runtime/claude-runtime` | Isolated home (Profile cache and ledger) |
 
-演示脚本的退出码有语义，不要美化：
+The demo script's exit codes carry meaning; do not dress them up:
 
-- `0` 全流程完成，含真实自然语言回答
-- `2` **环境不足**：进程起来了、MCP 挂上了、工具加载了，但真实推理被拒（缺凭据 / 限额）
-- `1` 真错误：拿不到 Profile、装配失败、协议异常
+- `0` the whole flow completed, including a real natural-language answer
+- `2` **environment insufficient**: the process started, MCP was mounted, tools loaded, but real inference was refused (missing credentials / quota)
+- `1` real error: cannot get the Profile, mounting failed, protocol anomaly
 
-`make claude-demo` 把这个边界识别为**既定期望**：脚本自身仍返回 `2`，但 Make 目标会打印一行边界说明并以 `0` 退出——把一个已知的环境边界报成 `make: *** Error 2`，会让人以为目标坏了，而真正的代码故障会被这条假红淹没。
-真故障仍然失败：非 `0` 非 `2` 的退出码会被原样透传，并明确打印「这不是缺凭据，上面的报错需要修」。
+`make claude-demo` treats this boundary as an **expected outcome**: the script itself still returns `2`, but the Make target prints one line about the boundary and exits `0` — reporting a known environment boundary as `make: *** Error 2` would make people think the target is broken, and real code failures would drown in that false red.
+Real failures still fail: any exit code that is neither `0` nor `2` is passed through unchanged, with an explicit message that this is not missing credentials and the error above needs fixing.
 
 ---
 
-## 三、凭据要求与它的边界（必读）
+## 3. Credential requirements and their boundary (must read)
 
-**本机实测：没有有效的 Anthropic 凭据。** 因此这个 Runtime 的验收边界是：
+**Measured on this machine: there are no valid Anthropic credentials.** So the acceptance boundary for this runtime is:
 
-> 进程能起、`system/init` 能拿到、MCP server 能被挂载并被 SDK 报告为 `connected`、Profile 声明的工具被加载、案例代码完整可运行。
+> The process starts, `system/init` is obtainable, the MCP server can be mounted and is reported as `connected` by the SDK, the tools declared by the Profile are loaded, and the example code runs end to end.
 >
-> **真实对话没有跑通，也不假装跑通。** 阶段 4 会停在这里。
+> **Real conversation has not been verified, and we do not pretend it has.** Stage 4 stops here.
 
-实测到的两种失败形态（都归为「环境不足」，退出码 2）：
+Two failure shapes were observed (both classified as environment insufficient, exit code 2):
 
-1. 完全没有任何凭据 → `apiKeySource=none`，assistant 消息带 `error: authentication_failed`，正文是 `Not logged in · Please run /login`。
-2. 凭据存在但无效 / 额度耗尽 → 对应的 `rate_limit`、`billing_error`、`429` 等信号，同样归为环境不足。
+1. No credentials at all → `apiKeySource=none`, the assistant message carries `error: authentication_failed`, and the body is `Not logged in · Please run /login`.
+2. Credentials present but invalid / quota exhausted → the corresponding `rate_limit`, `billing_error`, `429` and similar signals, likewise classified as environment insufficient.
 
-演示到阶段 4 会打印：
+At stage 4 the demo prints:
 
 ```
 已达成本机环境边界：装配成立，推理调用被拒。
@@ -92,59 +94,59 @@ make claude-verify
 （此时通常还要一并设置 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY）。
 ```
 
-要真正跑通端到端对话，必须由使用者自备下面任一组合：
+To actually run an end-to-end conversation, the user must supply one of the combinations below:
 
 ```bash
-# 方式一：真实 Anthropic 凭据
+# Option 1: real Anthropic credentials
 export ANTHROPIC_API_KEY=sk-ant-...
 
-# 方式二：兼容网关
+# Option 2: compatible gateway
 export ANTHROPIC_BASE_URL=https://your-gateway.example.com
-export ANTHROPIC_AUTH_TOKEN=...        # 或 ANTHROPIC_API_KEY
+export ANTHROPIC_AUTH_TOKEN=...        # or ANTHROPIC_API_KEY
 ```
 
-本仓库不含任何凭据，也不会替你申请。补全后 `make claude-demo` 应能走完五个阶段（阶段 4 出真实结果，而不是停在 `system/init`）。
+This repo contains no credentials and will not apply for any on your behalf. Once supplied, `make claude-demo` should complete all five stages (stage 4 then produces a real result instead of stopping at `system/init`).
 
-**为什么把「环境不足」单独设一个退出码**：缺凭据需要人去补配置，重试一万次也不会成功；运行错误需要人改代码。混成同一个 `1`，CI 会把「没配凭据」当成「代码坏了」，最后没人再认真看红灯。
+**Why environment insufficient gets its own exit code**: missing credentials need a person to fix the configuration, and retrying ten thousand times will not help; runtime errors need a person to change code. Merged into the same `1`, CI treats not-configured-credentials as broken-code, and in the end nobody takes the red light seriously again.
 
-**为什么 `ready` 与「有没有答出来」分开**：无凭据时 `ready` 仍然为真（init 到手 + MCP `connected`），否则这套代码在无凭据环境里永远只能证明「跑失败」，证明不了「装配正确」。
+**Why `ready` is separate from did-it-answer**: without credentials `ready` is still true (init obtained + MCP `connected`); otherwise this code could only ever prove it fails to run in a credential-free environment, never that the mounting is correct.
 
 ---
 
-## 四、安全边界：只放 Profile 声明的工具
+## 4. Security boundary: only the tools the Profile declares
 
-一个做业务时效分析的只读 Runtime **不该有 shell**。Claude Code 自带 `Bash`、`Read`、`Write`、`Grep`、`WebFetch` 等工具，拿到它们等于把只读分析助手变成一台有 shell 的机器：能改配置、能读环境变量里的凭据、能把数据写到任意地方。
+A read-only runtime doing business timeliness analysis **should not have a shell**. Claude Code ships `Bash`, `Read`, `Write`, `Grep`, `WebFetch` and others; handing them over turns a read-only analysis assistant into a machine with a shell: it could change configuration, read credentials out of environment variables, and write data anywhere.
 
-因此本运行时的白名单是**默认拒绝**，不是「默认允许 + 排除」，四层叠加：
+So this runtime's allowlist is **deny by default**, not allow-by-default-plus-exclusions. Four layers stack:
 
-| 层 | SDK 选项 | 作用 |
+| Layer | SDK option | Effect |
 | --- | --- | --- |
-| 1 | `tools: []` | 从可用工具集里整体移除全部宿主自带工具 |
-| 2 | `disallowedTools` | 显式排除高危名单（`Bash`、`BashOutput`、`KillShell`、`Read`、`Write`、`Edit`、`MultiEdit`、`NotebookEdit`、`Glob`、`Grep`、`WebFetch`、`WebSearch`、`Task`、`Agent`、`TodoWrite`、`AskUserQuestion`）——纵深防御，防止某版本忽略第 1 层 |
-| 3 | `allowedTools` | 只自动放行 Profile 声明的 MCP 工具（形如 `mcp__<server>__<tool>`） |
-| 4 | `canUseTool` | 最后一道闸：不在白名单里的一律 `deny`，并把拒绝原因写进账本 |
+| 1 | `tools: []` | Remove all host-provided tools from the available tool set wholesale |
+| 2 | `disallowedTools` | Explicitly exclude the high-risk list (`Bash`, `BashOutput`, `KillShell`, `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Task`, `Agent`, `TodoWrite`, `AskUserQuestion`) — defence in depth, in case some version ignores layer 1 |
+| 3 | `allowedTools` | Auto-allow only the MCP tools the Profile declares (shaped `mcp__<server>__<tool>`) |
+| 4 | `canUseTool` | The last gate: anything not on the allowlist is denied, and the reason is written into the ledger |
 
-另外两条易被忽略、但同样属于边界的设置：
+Two more settings are easy to overlook but belong to the boundary just as much:
 
-- **`settingSources: []`**：不加载宿主用户的 `~/.claude`、项目 `.claude` 设置。那些设置里可能有 hooks、额外 MCP server、`CLAUDE.md`——任何一项都会绕过白名单。**白名单只在「没有别的来源再加工具」时才是白名单。**
-- **Provider 进程不下发宿主凭据**：MCP 子进程的 `env` 只含 `PATH`、`HOME`、Profile 声明的 `env` 与运行时注入的 `providerEnv`。`ANTHROPIC_*` 一律不透传——Provider 是只读数据源，不需要模型凭据，给了等于把数据源接进计费账户。
+- **`settingSources: []`**: does not load the host user's `~/.claude` or the project `.claude` settings. Those settings may contain hooks, extra MCP servers, `CLAUDE.md` — any one of which would bypass the allowlist. **An allowlist is only an allowlist when no other source can add tools.**
+- **Host credentials are not passed to Provider processes**: the MCP subprocess's `env` holds only `PATH`, `HOME`, the `env` declared by the Profile, and the runtime-injected `providerEnv`. `ANTHROPIC_*` is never passed through — a Provider is a read-only data source and does not need model credentials; giving it one would wire the data source into a billing account.
 
-关于第 4 层的一个已知细节：SDK 会提示 `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED`，因为 `allowedTools` 里已列出的工具会在回调之前被自动放行。这是预期行为——第 3 层负责「已声明的能用」，第 4 层负责「没声明的一律不行」。要让**每一次**调用都过回调，需要改用 `PreToolUse` hook，这一点列在第七节「还缺什么」里。
+One known detail about layer 4: the SDK reports `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED`, because tools already listed in `allowedTools` are auto-allowed before the callback. This is expected — layer 3 covers declared-tools-work, layer 4 covers anything-undeclared-is-forbidden. Making **every** call go through the callback requires switching to a `PreToolUse` hook; that is listed in section 8 under what is still missing.
 
 ---
 
-## 五、能力供给：按接入端点聚合，不是按工具
+## 5. Capability supply: aggregate by ingest endpoint, not by tool
 
-需求一的核心是「不代取数据」。`channel_config` 是给宿主看的接入说明，不是 CEP 的取数端点。
+The core of requirement one is not fetching data on the agent's behalf. `channel_config` is the ingest description for the host, not a CEP data-fetch endpoint.
 
-`tools[]` 里 `channel=mcp` 的工具被翻译成 `options.mcpServers`，聚合分两级：
+Tools with `channel=mcp` in `tools[]` are translated into `options.mcpServers`, aggregated in two levels:
 
-1. **工具 → Provider**：优先取 `tool.provider_id`（可选字段，向后兼容）；缺省时按 `channel_config` 在 `providers[]` 里唯一匹配；都解析不到时按端点指纹造稳定名。
-2. **Provider → 接入端点**：按 `transport`、`command`、`args`、`env`、`url` 的指纹合并。
+1. **Tool → Provider**: prefer `tool.provider_id` (optional field, backward compatible); when absent, match uniquely across `providers[]` by `channel_config`; when neither resolves, derive a stable name from the endpoint fingerprint.
+2. **Provider → ingest endpoint**: merge by the fingerprint of `transport`, `command`, `args`, `env`, `url`.
 
-第 2 级不能省：本仓库演示期 `metric_platform`、`ontology`、`rag` 三个 Provider 指向**同一个** `mcp-server`。只按 `provider_id` 聚合会得到三条一模一样的 stdio 描述，也就是为同一个服务拉起三个进程。合并后条目名取组内字典序最小的 provider 名，被合并的 provider 记在 `mergedProviderIds` 里。
+Level 2 cannot be skipped: during this repo's demo the three Providers `metric_platform`, `ontology` and `rag` point at **the same** `mcp-server`. Aggregating by `provider_id` alone yields three identical stdio descriptions — that is, three processes started for one service. After merging, the entry name is the lexicographically smallest provider name in the group, and the merged providers are recorded in `mergedProviderIds`.
 
-真实跑出来的聚合结果（`make claude-demo` 阶段 3，本次实测）：
+The real aggregated output (`make claude-demo` stage 3, measured this run):
 
 ```json
 {
@@ -165,75 +167,75 @@ export ANTHROPIC_AUTH_TOKEN=...        # 或 ANTHROPIC_API_KEY
 }
 ```
 
-三个 Provider / 三个工具 → **一个** server 条目、**一个**子进程。
+Three Providers / three tools → **one** server entry, **one** subprocess.
 
-几个翻译细节：
+A few translation details:
 
-- `transport: stdio` → `{ type:'stdio', command, args, env }`；`transport: http` → `{ type:'http', url }`。
-- `command: node` 换成 `process.execPath`：Profile 是跨机器产物，`node` 表示「用宿主自己的运行时」，而宿主的 `PATH` 里通常没有 node。
-- 参数里的相对路径按 `root_hint` 就近锚定成绝对路径。子进程工作目录不由本运行时决定，靠工作目录去碰运气会得到「MCP 连上了但工具全空」这种极难归因的症状。
-- `channel=skill` / `channel=cli` 的工具**不进** `mcpServers`，只解析成绝对路径 / 命令交给宿主，见第六节。
-- `channel=http` 的工具登记为调试通道、不挂载：它对应 `POST /v1/providers/{id}/read`，需求一明确它保留为本地 fixtures 的调试通道，不再是主链路。
+- `transport: stdio` → `{ type:'stdio', command, args, env }`; `transport: http` → `{ type:'http', url }`.
+- `command: node` becomes `process.execPath`: a Profile is a cross-machine artifact, `node` means use the host's own runtime, and the host's `PATH` usually has no node in it.
+- Relative paths in the arguments are anchored to absolute paths by `root_hint`. The subprocess working directory is not decided by this runtime; relying on the working directory yields symptoms like MCP-connected-but-all-tools-empty, which are extremely hard to attribute.
+- Tools with `channel=skill` / `channel=cli` do **not** go into `mcpServers`; they are only resolved into absolute paths / commands and handed to the host — see section 6.
+- Tools with `channel=http` are registered as a debug channel and not mounted: it maps to `POST /v1/providers/{id}/read`, and requirement one makes clear it stays a debug channel for local fixtures, no longer the main path.
 
 ---
 
-## 六、Skill 与 CLI 通道的处理
+## 6. Handling the Skill and CLI channels
 
-| 通道 | 本 Runtime 的处置 | 是否代取数据 |
+| Channel | What this runtime does | Fetches data on the agent's behalf |
 | --- | --- | --- |
-| `mcp` | 生成 `options.mcpServers`，由 SDK 拉起子进程或连已有地址 | 否 |
-| `skill` | 解析 `name` / `path` 成绝对路径，作为接入说明交给宿主 | 否 |
-| `cli` | 解析 `command` / `args_template` / `stdin_template` 成命令描述 | 否 |
-| `http` | 登记为调试通道，仅在显式 `includeHttpChannel` 时才尝试接入 | 是（仅调试） |
+| `mcp` | Produces `options.mcpServers`; the SDK starts a subprocess or connects to an existing address | No |
+| `skill` | Resolves `name` / `path` into absolute paths and hands them to the host as the ingest description | No |
+| `cli` | Resolves `command` / `args_template` / `stdin_template` into a command description | No |
+| `http` | Registered as a debug channel; only attempted with an explicit `includeHttpChannel` | Yes (debug only) |
 
-Skill 通道当前只做「解析 + 报告」，不假装挂载。原因写清楚：SDK 0.3.337 的 `skills` 选项只认**已发现**的 skill 名（`.claude/skills/` 布局或 `plugin:skill` 形式），而 Profile 下发的是仓库内 `skills/cep-timeliness-analysis/SKILL.md` 这样的路径，两者不是同一种布局。把它硬塞进 `skills` 只会得到一个静默无效的挂载——那比明确说「未挂载」更糟。
+The Skill channel currently only does resolve-and-report, and does not pretend to mount. The reason, stated plainly: the `skills` option of SDK 0.3.337 only accepts **already discovered** skill names (a `.claude/skills/` layout or the `plugin:skill` form), whereas the Profile ships paths like the repo's `skills/cep-timeliness-analysis/SKILL.md` — the two are not the same layout. Forcing it into `skills` only produces a silently ineffective mount, which is worse than saying plainly not mounted.
 
 ---
 
-## 七、代码结构
+## 7. Code structure
 
 ```
 runtime-claude/
   package.json
   src/
-    index.js              公开门面（唯一对外入口）
-    paths.js              根目录推导、root_hint 解析、时间格式
-    profile-client.js     拉 Profile：ETag/304、内存+磁盘缓存、离线回落、版本拒绝
-    system-prompt.js      稳定段 → system prompt；口径常量 → 附加段
-    mcp-mount.js          channel_config → mcpServers / 白名单 / 四层防御
-    manifest-ledger.js    本地 JSONL 账本（字段与 CEP Manifest 一致）
-    runtime.js            mount / runTurn / checkDecoupled / 失败归类
+    index.js              public facade (the only outward entry)
+    paths.js              repo root derivation, root_hint resolution, time format
+    profile-client.js     fetch Profile: ETag/304, memory + disk cache, offline fallback, version rejection
+    system-prompt.js      stable section → system prompt; metric constants → additional section
+    mcp-mount.js          channel_config → mcpServers / allowlist / four-layer defence
+    manifest-ledger.js    local JSONL ledger (fields identical to the CEP Manifest)
+    runtime.js            mount / runTurn / checkDecoupled / failure classification
   scripts/
-    demo.mjs              五阶段演示案例
+    demo.mjs              five-stage demo case
   test/
-    profile-mount.test.mjs    16 条：拉取、缓存、离线、版本、聚合、白名单、确定性、通道边界（撞名、Skill 来源、cli 可见性）
-    runtime-ledger.test.mjs   11 条：四层防御、失败归类、账本格式、解耦自检、中断
-    public-facade.test.mjs     3 条：公共门面能被加载、核心导出齐全、经门面真能构建挂载计划
-    message-summary.test.mjs   8 条：演示摘要不许说谎（正文全文输出、长度不误算、真空结果如实、单行不换行）
+    profile-mount.test.mjs    16 cases: fetch, cache, offline, version, aggregation, allowlist, determinism, channel boundaries (name collision, Skill source, cli visibility)
+    runtime-ledger.test.mjs   11 cases: four-layer defence, failure classification, ledger format, decoupling self-check, interruption
+    public-facade.test.mjs     3 cases: the public facade loads, the core exports are complete, a real mount plan can be built through the facade
+    message-summary.test.mjs   8 cases: the demo summary must not lie (full body output, length not miscounted, empty results reported as such, single lines not wrapped)
   README.md
 ```
 
-### 解耦自检（R7）
+### Decoupling self-check (R7)
 
-`runtime.checkDecoupled()` 用**证据**而不是自我声明来断言「挂载后不再回源问上下文」，四条断言：
+`runtime.checkDecoupled()` asserts that nothing goes back to CEP for context after mounting, using **evidence** rather than self-declaration. Four assertions:
 
-| 断言 | 判据 |
+| Assertion | Criterion |
 | --- | --- |
-| `mounted` | 挂载已发生，并给出挂载时刻 |
-| `spec_hash_present` | Profile 带 `spec_hash`，本次执行的依据可被指认 |
-| `no_context_refetch_after_mount` | Profile 客户端的请求留痕里，挂载时刻之后新增请求数必须为 0 |
-| `constraints_localized` | 每个已挂载工具的 `constraints` 非空——口径常量确实在本地，不必回源再查 |
+| `mounted` | Mounting has happened, and the mount time is reported |
+| `spec_hash_present` | The Profile carries `spec_hash`, so the basis of this execution can be pointed at |
+| `no_context_refetch_after_mount` | In the Profile client's request trace, the number of new requests after the mount time must be 0 |
+| `constraints_localized` | Every mounted tool's `constraints` is non-empty — the metric constants really are local, no need to go back to CEP |
 
-只需第一条就够的话，等于自证清白：「代码里没有第二次调用」并不能证明某条分支不会偷偷回源。
+If the first assertion were enough, it would amount to self-certification: there being no second call in the code does not prove some branch will not quietly go back to CEP.
 
 ---
 
-## 八、还缺什么（如实记录）
+## 8. What is still missing (recorded as it stands)
 
-1. **真实对话未验证**。本机无凭据，端到端只到 `system/init` 与 MCP `connected`。补全凭据后应重跑 `make claude-demo` 并确认阶段 4 产出了真实结果。
-2. **每次工具调用都过闸需要 `PreToolUse` hook**。当前 `allowedTools` 会遮蔽 `canUseTool`（SDK 已提示），第 4 层实际只兜底「未声明」的工具。要做到「连已声明的调用也逐次审计」，应改用 hook 并把每次判定写进账本。
-3. **Skill 通道只解析不挂载**。需要等 SDK 支持「按路径注册单个 skill」，或由宿主在 `skills` 目录里预置。
-4. **CLI 通道只给描述不执行**。命令模板的中文占位符还没有求值器，目前由宿主自行渲染。
-5. **批量上报未接**。账本已按 `manifest_id` 与 CEP 同构落盘，但 `POST /v1/manifests/batch` 的发送端还没写（DSH Runtime 侧已实现，本包可参照并对齐重试/幂等语义）。
-6. **会话续跑未接**。`query()` 支持 `resume`/`continue`，本包每轮都是新会话；多轮追问要接上，才能验证「第三轮不丢 `definition_version`」这类回归。
-7. **`mergedProviderIds` 的命名可能反直觉**。三个 Provider 合并后条目名叫 `metric_platform`（字典序最小），对不熟悉的读者看不出它还服务 ontology 与 rag。更彻底的做法是给 Provider 增加显式的 `mcp_server_name` 字段，把命名权交回配置。
+1. **Real conversation is unverified.** No credentials on this machine; end to end goes only as far as `system/init` and MCP `connected`. After supplying credentials, rerun `make claude-demo` and confirm stage 4 produced a real result.
+2. **Gating every tool call needs a `PreToolUse` hook.** Currently `allowedTools` shadows `canUseTool` (the SDK warns about it), so layer 4 effectively only catches undeclared tools. To audit even declared calls one by one, switch to a hook and write each decision into the ledger.
+3. **The Skill channel only resolves, it does not mount.** This waits on SDK support for registering a single skill by path, or on the host pre-placing it in the `skills` directory.
+4. **The CLI channel only produces a description, it does not execute.** The command templates' Chinese placeholders have no evaluator yet; the host renders them for now.
+5. **Batch reporting is not wired.** The ledger already lands on disk isomorphic to CEP by `manifest_id`, but the sender for `POST /v1/manifests/batch` is not written yet (the DSH Runtime side has it; this package can follow it and align the retry and idempotency semantics).
+6. **Session resume is not wired.** `query()` supports `resume`/`continue`, but this package starts a new session every turn. Multi-turn follow-ups must be connected before regressions like the third turn not losing `definition_version` can be verified.
+7. **The `mergedProviderIds` naming may be counter-intuitive.** After merging, the three Providers are called `metric_platform` (lexicographically smallest), and a reader unfamiliar with it cannot tell it also serves ontology and rag. A more thorough approach is to add an explicit `mcp_server_name` field to Provider and hand naming back to configuration.
