@@ -13,7 +13,7 @@
 必须直接读一次 Profile 的 tools——这是本适配器唯一一处出现 Profile 字段名的位置，也是
 本轮 S2 发现的唯一覆盖缺口。SDK 若在 MountPlan 里补上 constraintsByTool 之类的字段，
 这一行就应该删除。
-（对照：runtime-claude 的 runtime.js 同样直接读 profile.tools，说明这是共性缺口而不是
+（对照：runtime/claude 的 runtime.js 同样直接读 profile.tools，说明这是共性缺口而不是
 本宿主实现不走心。）
 
 约定：注释与错误信息使用中文（全角标点），标识符使用英文。

@@ -9,7 +9,7 @@ dependencies = [
     "agentscope==2.0.13"
 ]
 
-# 本包不发布到索引：与 sdk-py 同仓，靠 sys.path 或 PYTHONPATH 引用。
+# 本包不发布到索引：与 sdk/cep-sdk-py 同仓，靠 sys.path 或 PYTHONPATH 引用。
 # 这样写依赖是为了让「需要哪个版本的 AgentScope」变成一条可核对的约束，
 # 而不是一句口头约定——2.0.13 的接口与文档站（v1.0）差一整代，装错版本必然起不来。
 

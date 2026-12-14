@@ -21,16 +21,16 @@ import shutil
 # 本文件所在目录（runtime_agentscope）。
 MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# 本包根目录（runtime_agentscope 的上一级，即 runtime-agentscope）。
+# 本包根目录（runtime_agentscope 的上一级，即 runtime/agentscope）。
 RUNTIME_ROOT = os.path.dirname(MODULE_DIR)
 
-# 代码根目录（runtime-agentscope 的上一级，即 cep 仓库根）。
+# 代码根目录（runtime/agentscope 的上一级，即 cep 仓库根）。
 # 目录改成 runtime/agentscope 之后多了一层：RUNTIME_ROOT 是 runtime/agentscope，仓库根要再退一级。
 CODE_ROOT = os.path.dirname(os.path.dirname(RUNTIME_ROOT))
 
 # 根口令到目录的映射，作为 pathRoots 传给 SDK。
 # 缺省口令指向代码根：本仓库的 Profile 都写 cep；runtime 两个口令指向本包，便于把
-# Skill 之类的资产放进 runtime-agentscope 自己的目录。
+# Skill 之类的资产放进 runtime/agentscope 自己的目录。
 ROOT_HINTS = {
     'cep': CODE_ROOT,
     'cep_code': CODE_ROOT,

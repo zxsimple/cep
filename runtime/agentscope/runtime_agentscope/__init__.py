@@ -1,11 +1,11 @@
 """
-门面（__init__）：本运行时对外的唯一入口，也是对 sdk-py 的唯一依赖面。
+门面（__init__）：本运行时对外的唯一入口，也是对 sdk/cep-sdk-py 的唯一依赖面。
 
 【为什么要有门面】
 宿主适配器只应该 import 这一个模块。内部模块的划分（路径、挂载、MCP 接线、入参、
 账本、结果形态）是给维护者看的；适配器依赖的模块越多，越容易被内部重构撞碎。
 
-【本包向 sdk-py 要了什么】
+【本包向 sdk/cep-sdk-py 要了什么】
 fetch_profile、build_mount_plan、load_skill_bodies、merge_tool_arguments、
 filter_arguments、build_ledger_record、write_ledger_line、check_decoupled，
 场景解析的纯函数（normalize_intent_rules / match_intent / resolve_scene / intent_rules_of），

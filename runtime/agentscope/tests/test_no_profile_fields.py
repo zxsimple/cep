@@ -36,7 +36,7 @@ STRUCTURAL_FIELDS = (
 ALLOWED_DOCUMENT_READS = {'ledger.py': ('tools',)}
 
 # 三个适配器助手的本地实现特征：函数定义名一律不许出现。
-# 这三块（白名单闸门、默认参数视图、块列表取文本）已经收进 sdk-py，
+# 这三块（白名单闸门、默认参数视图、块列表取文本）已经收进 sdk/cep-sdk-py，
 # 留在适配器里就是第二套实现；写错的表现分别是「默认参数没生效」与「取到 0 长度文本」。
 LOCAL_HELPER_DEFINITIONS = (
     'def plan_tool_view',
@@ -130,7 +130,7 @@ def test_no_local_adapter_helper_implementations():
     三个适配器助手只许有 SDK 一份实现。
 
     白名单闸门、默认参数视图、块列表取文本都是宿主无关的消费逻辑：三套适配器各写过
-    一遍、各踩过一次 content 数组的坑，所以收进了 sdk-py。这里用 grep 钉住「不许留两套」——
+    一遍、各踩过一次 content 数组的坑，所以收进了 sdk/cep-sdk-py。这里用 grep 钉住「不许留两套」——
     人工检查会漏、会忘记跑，写成测试才会在 CI 里红。
     """
     offenders = []
