@@ -7,7 +7,7 @@
 而数字渲染、键排序、转义这些跨语言差异恰恰出现在用例没写到的输入上。唯一能证明
 「两个实现等价」的办法是拿大批输入同时喂给两侧，比对摘要是否逐字节相同。
 
-【四段语料】
+【五段语料】
   A 边界语料：API.md 1.2.1 列出的全部边界值（1e-7、1e-6、100.0、-0.0、1e21、
     2 的 53 次方加一），加上中文、emoji、U+FFFD、嵌套结构、空对象、空数组、null。
   B 随机语料：默认 240 组嵌套 JSON，覆盖字符串、数字、布尔、null、深层对象与数组。
@@ -16,6 +16,11 @@
   D 适配器助手语料：三个宿主共用的白名单闸门、默认参数视图、工具结果取文本。
     这三件事只消费接入计划与服务端形状，两侧必须逐字段一致；文案（拒绝原因）也是
     契约的一部分，因此连字符串一起逐字节比。
+  E 场景解析语料：同一批任务与规则集，两侧算 normalizeIntentRules / matchIntent /
+    resolveScene / intentRulesOf。语料含中文、空任务、空白任务、超长任务（截断）、
+    emoji（按码点截断）、同分竞争、无 rule_id 的规则、非有限 score 与坏规则。
+    抛错也参与比对：错误类型、错误码与错误文案一字不差才算等价——只比「都抛错了」
+    会漏掉「两种语言各自编一句提示」这种漂移。
 
 【怎么比对】
 两侧都从同一个文件读输入：Python 用 json.load，Node 用 JSON.parse。这样比对的
@@ -54,6 +59,12 @@ if PACKAGE_ROOT not in sys.path:
 from sdk_py.adapter_helpers import extract_tool_result_text, is_tool_allowed, tool_argument_view  # noqa: E402
 from sdk_py.canonical import canonical_json, sha256_hex  # noqa: E402
 from sdk_py.mount_planner import build_mount_plan  # noqa: E402
+from sdk_py.scene import (  # noqa: E402
+    intent_rules_of,
+    match_intent,
+    normalize_intent_rules,
+    resolve_scene,
+)
 
 TS_DRIVER = os.path.join(SCRIPT_DIR, 'ts_driver.mjs')
 
@@ -384,6 +395,21 @@ def _clip(text, limit=160):
     return text[:limit] + '…'
 
 
+def _short_json(value):
+    """
+    把值渲染成一行短文本，用于差异明细。
+
+    【为什么需要它】差异明细里要展示的是「哪条输入不一致」。直接 str 一个字典会得到
+    Python 的 repr（单引号、True/None），与用例文件里的 JSON 对不上，看的人得在脑子里
+    再翻译一遍；而这条路径只在差分失败时走到，缺了它就会在真出问题时抛 NameError，
+    把「哪里不一致」这条唯一的线索换成一条栈。
+    """
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def corpus_stats(values):
     """
     统计随机语料覆盖了哪些跨语言敏感点。
@@ -627,6 +653,208 @@ def helper_counts(items):
     return counts
 
 
+# ---- [E] 场景解析语料 ----------------------------------------------------
+# 规则集覆盖：真实规则、多条竞争、空数组、非数组、null、同分、坏条目、非有限 score。
+# 每一条都是「归一化 + 匹配 + 解析」三件事的分叉点，任何一处口径不同都会让两侧摘要分叉。
+SCENE_RULE_SETS = [
+    [
+        {
+            'rule_id': 'rule_f923da3d3ce51e7f',
+            'keywords': ['时效', '转运', '延误', '滞留', '华南'],
+            'entities': ['华南区域', '转运中心', '干线'],
+            'score': 0.95,
+            'profile': 'timeliness-analysis',
+        },
+    ],
+    [
+        {
+            'rule_id': 'rule_f923da3d3ce51e7f',
+            'keywords': ['时效', '转运', '延误', '滞留', '华南'],
+            'entities': ['华南区域', '转运中心', '干线'],
+            'score': 0.95,
+            'profile': 'timeliness-analysis',
+        },
+        {
+            'rule_id': 'rule_refund',
+            'keywords': ['退款', '审核'],
+            'entities': ['财务', '对公账户'],
+            'score': 0.8,
+            'profile': 'refund-analysis',
+        },
+    ],
+    # 同分竞争：hits、关键词数、score 全相同，只能靠声明顺序定胜负。
+    [
+        {'rule_id': 'rule_first', 'keywords': ['时效'], 'score': 0.5, 'profile': 'first-scene'},
+        {'rule_id': 'rule_second', 'keywords': ['时效'], 'score': 0.5, 'profile': 'second-scene'},
+    ],
+    # 关键词数与 score 分别做次级键：hits 相同、其余不同。
+    [
+        {'rule_id': 'rule_entity_heavy', 'keywords': ['时效'], 'entities': ['干线'], 'score': 0.5, 'profile': 'entity-heavy'},
+        {'rule_id': 'rule_keyword_heavy', 'keywords': ['时效', '转运'], 'score': 0.9, 'profile': 'keyword-heavy'},
+    ],
+    [],
+    None,
+    '不是数组',
+    # 坏条目与好条目混排：skipped 计数与归一化后的 order 都要一致。
+    [
+        None,
+        '不是对象',
+        42,
+        [],
+        ['profile', 'timeliness-analysis'],
+        {'profile': '   ', 'keywords': ['时效']},
+        {'profile': 'empty-words', 'keywords': ['  ', 123], 'entities': []},
+        {'rule_id': 'rule_ok', 'keywords': ['时效'], 'profile': 'timeliness-analysis'},
+    ],
+    # 非有限 score（null、字符串、布尔）与缺失 rule_id：两侧都必须落到 0 与 profile 名。
+    [
+        {'profile': 'null-score', 'keywords': ['时效'], 'score': None},
+        {'profile': 'string-score', 'keywords': ['时效'], 'score': '0.9'},
+        {'profile': 'bool-score', 'keywords': ['时效'], 'score': True},
+        {'rule_id': '', 'profile': 'blank-rule-id', 'entities': ['干线']},
+    ],
+]
+
+# 任务语料：中文真实场景、空任务、纯空白、超长（触发 40 码点截断）、emoji（按码点切）。
+SCENE_TASKS = [
+    '华南区域转运时效下降',
+    '那改善建议呢，按 SOP 该怎么做',
+    '华东片区中转场积压导致干线延误加剧，请给出处置建议并说明责任划分与时效口径边界以及升级路径',
+    '华南区域干线异常',
+    '转运时效延误',
+    '退款流程卡在财务审核',
+    '',
+    '   ',
+    '完全无关的一句话',
+    '时效',
+    '华南区域转运中心时效延误',
+    '🙂' * 41,
+]
+
+# 记忆与配置场景的取值：None、空串、空白、正常场景名（带两侧空白）。
+SCENE_LAST_SCENES = [None, '', 'timeliness-analysis', '  refund-analysis  ']
+SCENE_DEFAULT_SCENES = [None, 'timeliness-analysis', '\tother-scene\n']
+
+# Profile 语料：正常、缺字段、非对象、字段非数组、null。
+SCENE_PROFILES = [
+    {'profile_name': 'timeliness-analysis', 'intent_rules': SCENE_RULE_SETS[0]},
+    {'profile_name': 'timeliness-analysis'},
+    {'intent_rules': {'rule_id': 'rule_a'}},
+    {'intent_rules': []},
+    'timeliness-analysis',
+    None,
+    42,
+    [],
+]
+
+# 四个场景解析函数的调用方式：与 ts_driver.mjs 的 SCENE_CALLS 一一对应。
+SCENE_CALLS = {
+    'normalizeIntentRules': lambda item: normalize_intent_rules(item.get('rules')),
+    'matchIntent': lambda item: {'candidate': match_intent(item.get('task'), item.get('rules'))},
+    'resolveScene': lambda item: resolve_scene({
+        'task': item.get('task'),
+        'rules': item.get('rules'),
+        'lastScene': item.get('lastScene'),
+        'defaultScene': item.get('defaultScene'),
+    }),
+    'intentRulesOf': lambda item: {'rules': intent_rules_of(item.get('profile'))},
+}
+
+
+def scene_corpus():
+    """
+    组装场景解析的差分语料。
+
+    【为什么按规则集展开】
+    规则集是「归一化」的唯一输入，也是「匹配」与「解析」的共同输入。按规则集做外层循环，
+    任何一条规则集上的口径分叉都会在三个函数上同时暴露出来，而不是只红一条。
+    """
+    items = []
+    for rules in SCENE_RULE_SETS:
+        items.append({'fn': 'normalizeIntentRules', 'rules': rules})
+        for task in SCENE_TASKS:
+            items.append({'fn': 'matchIntent', 'task': task, 'rules': rules})
+            for last_scene in SCENE_LAST_SCENES:
+                for default_scene in SCENE_DEFAULT_SCENES:
+                    items.append({
+                        'fn': 'resolveScene',
+                        'task': task,
+                        'rules': rules,
+                        'lastScene': last_scene,
+                        'defaultScene': default_scene,
+                    })
+    for profile in SCENE_PROFILES:
+        items.append({'fn': 'intentRulesOf', 'profile': profile})
+    return items
+
+
+def scene_counts(items):
+    """按函数名统计语料条数，用来证明四条路径都真的被覆盖到。"""
+    counts = {}
+    for item in items:
+        name = str(item.get('fn'))
+        counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def render_scene_error(error):
+    """
+    把一次抛错渲染成两侧可比对的形状。
+
+    错误文案也是契约：只比「都抛错了」会漏掉「两种语言各自编一句提示」这种漂移，
+    而调用方恰恰要拿这句话去回问用户。
+    """
+    scenes = getattr(error, 'availableScenes', None)
+    return {
+        'error': {
+            'name': getattr(error, 'name', type(error).__name__),
+            'message': str(error),
+            'code': getattr(error, 'code', None),
+            'availableScenes': list(scenes) if isinstance(scenes, list) else [],
+        },
+    }
+
+
+def compare_scenes(items, work_dir):
+    """
+    比对场景解析四个函数在一整批语料上的输出（规范化文本与摘要）。
+
+    成功与抛错都参与比对：抛错时比 name、message、code 与 availableScenes。
+    返回 (通过数, 失败明细, 统计)——统计里的 thrown 用来证明错误文案确实被比过，
+    而不是整批语料都没走到抛错分支。
+    """
+    cases_path = os.path.join(work_dir, 'scenes.json')
+    _write_json(cases_path, items)
+    payload = _run_ts_driver({'mode': 'scene', 'casesPath': cases_path}, work_dir)
+    ts_results = payload.get('results') if isinstance(payload.get('results'), list) else []
+    if len(ts_results) != len(items):
+        sys.stderr.write('[环境问题] TS 侧场景解析结果数不符。\n')
+        sys.exit(2)
+
+    passed = 0
+    thrown = 0
+    failures = []
+    for index, item in enumerate(items):
+        call = SCENE_CALLS.get(item.get('fn'))
+        try:
+            ours = _render(call(item))
+        except Exception as error:  # noqa: BLE001 - 抛错本身就是被比对的输出
+            thrown += 1
+            ours = _render(render_scene_error(error))
+        theirs = ts_results[index]
+        if ours['canonical'] == theirs.get('canonical') and ours['digest'] == theirs.get('digest'):
+            passed += 1
+            continue
+        failures.append({
+            'label': '场景解析 ' + str(item.get('fn')),
+            'index': index,
+            'input': item,
+            'canonical_py': ours['canonical'],
+            'canonical_ts': theirs.get('canonical'),
+        })
+    return passed, failures, {'total': len(items), 'thrown': thrown}
+
+
 def main(argv):
     """主流程。"""
     parser = argparse.ArgumentParser(add_help=True, description='sdk-ts 与 sdk-py 的差分测试')
@@ -722,6 +950,24 @@ def main(argv):
         )
         total_failures.extend(failures_d)
 
+        items_e = scene_corpus()
+        counts_e = scene_counts(items_e)
+        sys.stdout.write('\n[E] 场景解析语料（归一化、纯匹配、带记忆解析、Profile 取规则）\n')
+        sys.stdout.write(
+            '      语料组成：' +
+            '、'.join(name + ' ' + str(count) for name, count in sorted(counts_e.items())) +
+            '（' + str(len(SCENE_RULE_SETS)) + ' 组规则集 × ' + str(len(SCENE_TASKS)) +
+            ' 条任务 × ' + str(len(SCENE_LAST_SCENES)) + ' 种记忆 × ' +
+            str(len(SCENE_DEFAULT_SCENES)) + ' 种默认场景）\n'
+        )
+        passed_e, failures_e, stats_e = compare_scenes(items_e, work_dir)
+        sys.stdout.write(
+            '      共 ' + str(stats_e['total']) + ' 条，逐字节相同 ' + str(passed_e) +
+            ' 条，不同 ' + str(len(failures_e)) + ' 条；其中走到抛错分支 ' +
+            str(stats_e['thrown']) + ' 条（错误类型、错误码与错误文案同样逐字节比对）\n'
+        )
+        total_failures.extend(failures_e)
+
         if len(total_failures) > 0:
             sys.stdout.write('\n差异明细：\n')
             for failure in total_failures:
@@ -747,7 +993,8 @@ def main(argv):
         sys.stdout.write(
             '  边界语料 ' + str(len(BOUNDARY_VALUES)) + ' 条、随机语料 ' + str(options.random_count) +
             ' 组、真实 Profile 的计划 ' + str(passed_c) + ' 组 options、适配器助手 ' +
-            str(len(items_d)) + ' 条，规范化 JSON 逐字节相同。\n'
+            str(len(items_d)) + ' 条、场景解析 ' + str(len(items_e)) +
+            ' 条，规范化 JSON 逐字节相同。\n'
         )
         return 0
     finally:

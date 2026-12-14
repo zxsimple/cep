@@ -136,6 +136,14 @@ from .prompt_builder import (
     render_tool_block,
     render_tool_section,
 )
+from .scene import (
+    SCENE_UNRESOLVED_CODE,
+    SceneUnresolvedError,
+    intent_rules_of,
+    match_intent,
+    normalize_intent_rules,
+    resolve_scene,
+)
 from .skill_bodies import load_skill_bodies, parse_frontmatter, strip_frontmatter
 
 __version__ = '0.1.0'
@@ -152,6 +160,12 @@ __all__ = [
     'extract_tool_result_text',
     'build_ledger_record',
     'check_decoupled',
+    'normalize_intent_rules',
+    'match_intent',
+    'resolve_scene',
+    'intent_rules_of',
+    'SceneUnresolvedError',
+    'SCENE_UNRESOLVED_CODE',
     'validate_profile',
     'load_skill_bodies',
     'canonical_json',

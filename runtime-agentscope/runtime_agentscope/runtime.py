@@ -3,6 +3,7 @@
 
 【一轮的形状】
   mount   取 Profile、编译接入计划、把每个接入点接成 MCPClient、记下挂载时刻
+  scene   按本轮任务文本解析场景（命中即采用、零命中沿用上一次）
   agent   用计划的 systemPrompt 与白名单工具建 Agent（模型由调用方注入）
   invoke  直调一次工具：白名单 → 合并默认参数 → 按 schema 过滤 → 调 → 取文本与证据
   record  一轮结束时落一条账本
@@ -29,11 +30,15 @@ from agentscope.tool import Toolkit
 
 import sdk_py as sdk
 
-from . import arguments, ledger, mcp_mount, mount, paths, results
+from . import arguments, ledger, mcp_mount, mount, paths, results, scene_tracker
 from .errors import AgentScopeMountError
 
 # 一轮结束时的 outcome 取值（与账本词表一致）。
 OUTCOMES = ('success', 'degraded', 'blocked')
+
+# 沿用上一次场景时账本的 resolved_by 取值（与账本词表一致）。
+# 命中规则时的取值由 SDK 的解析结果直接给出，适配器不重复写一遍词表。
+RESOLVED_BY_AGENT_DEFAULT = 'agent_default'
 
 
 class AgentScopeRuntime:
@@ -57,10 +62,95 @@ class AgentScopeRuntime:
         self.context = None
         self.plan = None
         self.profile = None
+        # 实际生效的场景：配置给的是挂载期的初始场景，运行中可能按解析结果切换，
+        # 账本必须记实际生效的那个。
+        self._scene = self.settings.get('scene')
+        # 本轮解析出的 resolved_by：命中规则取 SDK 返回值，沿用与配置兜底是 agent_default。
+        self._resolved_by = None
+        # 本轮场景解析的留痕（reason、rule_id、requested_scene、switch_blocked 等）。
+        self._scene_resolution = None
+        self._tracker = None
 
     def _now(self):
         clock = self.settings.get('now')
         return int(clock() if callable(clock) else time.time() * 1000)
+
+    def _mount_options(self):
+        """挂载与切场景共用的取 Profile 选项：路径与解释器都必须从自身位置推导。"""
+        options = dict(self.settings)
+        options.setdefault('cacheDir', self.cache_dir)
+        options.setdefault('pathRoots', paths.ROOT_HINTS)
+        node_executable = paths.resolve_node_executable(self.settings.get('nodeExecutable'))
+        if node_executable is not None:
+            options['nodeExecutable'] = node_executable
+        return options
+
+    def _client_options(self):
+        """建 MCPClient 用的宿主选项。"""
+        return {
+            'cwd': paths.CODE_ROOT,
+            'hostEnv': self.settings.get('hostEnv'),
+            'executionTimeout': self.settings.get('executionTimeout'),
+        }
+
+    async def _connect_clients(self, plan):
+        """
+        为一个接入计划建好全部连接。
+
+        失败时把已经建起来的连接关掉再抛：半套连接会让「哪个接入点可用」变得不可判定，
+        下一轮报的错也就与真实原因无关了。
+        """
+        clients = {}
+        try:
+            for server_name in sorted((plan.get('mcpServers') or {}).keys()):
+                client = mcp_mount.build_client(plan, server_name, self._client_options())
+                await client.connect()
+                clients[server_name] = client
+        except Exception:
+            await self._close_clients(clients)
+            raise
+        return clients
+
+    async def _close_clients(self, clients):
+        """关闭一组连接（幂等；关闭失败不抛，连接是资源不是结论）。"""
+        for server_name in list(clients.keys()):
+            client = clients.pop(server_name)
+            try:
+                await client.close()
+            except Exception:
+                pass
+
+    def _ensure_tracker(self):
+        """
+        建本轮场景解析用的跟踪器（挂载后幂等）。
+
+        规则只在这里读一次：从 Profile 取意图规则的知识收在 SDK 的 intent_rules_of 里，
+        适配器不认识那个字段名——这也是「适配器里不许出现 Profile 字段名」判据的落点。
+        """
+        if self._tracker is None and self.profile is not None:
+            self._tracker = scene_tracker.SceneTracker(
+                rules=sdk.intent_rules_of(self.profile),
+                default_scene=self._scene,
+                logger=self.settings.get('logger'),
+            )
+        return self._tracker
+
+    def attach_context(self, context, scene=None):
+        """
+        把一份已编译的挂载上下文装进运行时。
+
+        这是「装配」与「联网」的分界线：mount 先取上下文再装上，切场景则从本地缓存
+        编译出上下文装上。离线演练与测试也能只用这一段，不必起 MCP 子进程。
+        """
+        self.context = context
+        self.plan = context['plan']
+        self.profile = context['profile']
+        if isinstance(scene, str) and scene.strip() != '':
+            self._scene = scene.strip()
+        self._resolved_by = None
+        self._scene_resolution = None
+        self._tracker = None
+        self._ensure_tracker()
 
     async def mount(self):
         """
@@ -69,29 +159,115 @@ class AgentScopeRuntime:
         返回: 挂载上下文（profile、plan、systemPrompt、skillBodies、warnings、latency）。
         """
         self._request_log.append({'at': self._now()})
-        fetch_options = dict(self.settings)
-        fetch_options.setdefault('cacheDir', self.cache_dir)
-        fetch_options.setdefault('pathRoots', paths.ROOT_HINTS)
-        node_executable = paths.resolve_node_executable(self.settings.get('nodeExecutable'))
-        if node_executable is not None:
-            fetch_options['nodeExecutable'] = node_executable
-        context = mount.fetch_context(fetch_options)
+        context = mount.fetch_context(self._mount_options())
+        self.attach_context(context, self.settings.get('scene'))
+        self._resolved_by = self.settings.get('resolvedBy')
+        self._clients = await self._connect_clients(self.plan)
+        self._mount_state = {'profile': self.profile, 'mountCompletedAt': self._now()}
+        return context
 
+    @property
+    def scene(self):
+        """本会话当前实际生效的场景（可能已经按解析结果切换过）。"""
+        return self._scene
+
+    async def scene_for_turn(self, task=''):
+        """
+        解析本轮场景：命中即采用、零命中沿用上一次。
+
+        参数: task 本轮任务原文。
+        返回: 解析结果，另加 switched（本轮是否真的切了场景）与 switchBlocked
+              （解析出了别的场景但取不到它的 Profile，于是没切）。
+        异常: AgentScopeMountError（尚未挂载）；sdk.SceneUnresolvedError（无规则无记忆
+              无默认场景）。
+        """
+        tracker = self._ensure_tracker()
+        if tracker is None:
+            raise AgentScopeMountError('尚未挂载：没有 Profile 与意图规则，无法解析本轮场景。')
+        resolution = tracker.resolve(task)
+        switched = False
+        switch_blocked = False
+        if resolution['scene'] != self._scene:
+            switched = await self._switch_scene(resolution['scene'])
+            switch_blocked = switched is False
+        # 切换被拒时这一轮实际用的仍是原场景：账本记实际口径，不记愿望。
+        self._resolved_by = (
+            RESOLVED_BY_AGENT_DEFAULT if switch_blocked else resolution['resolvedBy']
+        )
+        self._scene_resolution = {
+            'reason': resolution['reason'],
+            'rule_id': resolution['ruleId'],
+            'keywords': list(resolution['keywords']),
+            'entities': list(resolution['entities']),
+            'requested_scene': resolution['scene'],
+            'switch_blocked': switch_blocked,
+        }
+        result = dict(resolution)
+        result['scene'] = self._scene
+        result['switched'] = switched
+        result['switchBlocked'] = switch_blocked
+        return result
+
+    async def _switch_scene(self, target):
+        """
+        按本地缓存的 Profile 切场景（不发任何网络请求）。
+
+        【为什么不静默重挂】切场景等于换掉 systemPrompt、工具白名单与权限，还要重连
+        全部 MCP 接入点：代价大且可能失败。取不到目标场景的 Profile（CEP 只编译了当前
+        场景、本地也没有缓存）时若静默重挂，用户会以为换了场景、实际还在用旧口径——
+        这比直接告警并按旧场景作答更坏。因此取不到就告警并保持当前场景，这一轮账本的
+        resolved_by 记沿用（agent_default），而不是命中。
+
+        参数: target 解析出来的目标场景。
+        返回: 是否真的切过去了。
+        """
+        cached = sdk.read_cached_profile({
+            'cacheDir': self.cache_dir,
+            'scene': target,
+            'logger': self.settings.get('logger'),
+        })
+        if cached is None:
+            self._warn(
+                '本轮任务指向场景 ' + str(target) + '，但与当前会话场景 ' + str(self._scene)
+                + ' 不同，且本地没有该场景的 Profile 缓存：不重挂，继续用当前场景作答。'
+                + '要切到该场景，请按该场景重新挂载（或先让运行时不带该场景取一次 Profile 写入缓存）。'
+            )
+            return False
+        try:
+            context = mount.build_context(cached['profile'], self._mount_options())
+            clients = await self._connect_clients(context['plan'])
+        except Exception as error:
+            self._warn(
+                '按本地缓存切换场景 ' + str(target) + ' 失败，保持当前场景 '
+                + str(self._scene) + '：' + str(error)
+            )
+            return False
+        old_clients = self._clients
+        self._clients = clients
         self.context = context
         self.plan = context['plan']
         self.profile = context['profile']
+        self._scene = target
+        await self._close_clients(old_clients)
+        self._info(
+            '已按本地缓存的 Profile 切换场景：' + str(target)
+            + '（缓存时刻 ' + str(cached.get('fetchedAt')) + '）'
+        )
+        return True
 
-        for server_name in sorted((self.plan.get('mcpServers') or {}).keys()):
-            client = mcp_mount.build_client(self.plan, server_name, {
-                'cwd': paths.CODE_ROOT,
-                'hostEnv': self.settings.get('hostEnv'),
-                'executionTimeout': self.settings.get('executionTimeout'),
-            })
-            await client.connect()
-            self._clients[server_name] = client
+    def _warn(self, text):
+        """宿主告警出口：日志门面缺失时保持静默。"""
+        logger = self.settings.get('logger')
+        emit = logger.get('warn') if isinstance(logger, dict) else getattr(logger, 'warn', None)
+        if callable(emit):
+            emit(text)
 
-        self._mount_state = {'profile': self.profile, 'mountCompletedAt': self._now()}
-        return context
+    def _info(self, text):
+        """宿主信息出口。"""
+        logger = self.settings.get('logger')
+        emit = logger.get('info') if isinstance(logger, dict) else getattr(logger, 'info', None)
+        if callable(emit):
+            emit(text)
 
     async def create_toolkit(self, task='', sink=None):
         """
@@ -122,6 +298,9 @@ class AgentScopeRuntime:
 
     async def create_agent(self, model, task='', sink=None, name='cep-analyst'):
         """用计划的 systemPrompt 与白名单工具建一个 Agent。"""
+        # 每轮入口：先按本轮任务文本解析场景。必须在建工具集之前——切场景会换掉
+        # systemPrompt 与白名单，先建工具集就会把旧场景的能力带进这一轮。
+        await self.scene_for_turn(task)
         toolkit = await self.create_toolkit(task=task, sink=sink)
         return Agent(
             name=name,
@@ -172,14 +351,17 @@ class AgentScopeRuntime:
         """落一条账本记录，返回 {record, path}。"""
         if self.context is None:
             raise AgentScopeMountError('尚未挂载：没有 Profile 与接入计划，账本无法落盘。')
+        merged = dict(decisions) if isinstance(decisions, dict) else {}
+        if self._scene_resolution is not None:
+            merged['resolution'] = dict(self._scene_resolution)
         record = ledger.build_turn_record({
             'profile': self.profile,
-            'scene': self.settings.get('scene'),
+            'scene': self._scene,
             'principal': self.settings.get('principal'),
-            'resolvedBy': self.settings.get('resolvedBy'),
+            'resolvedBy': self._resolved_by or self.settings.get('resolvedBy'),
             'plan': self.plan,
             'turns': turns,
-            'decisions': decisions,
+            'decisions': merged,
             'outcome': outcome if outcome in OUTCOMES else 'success',
             'error': error,
             'latency': latency or self.context['latency'],
@@ -198,13 +380,7 @@ class AgentScopeRuntime:
 
     async def close(self):
         """关闭全部 MCP 连接（幂等：重复关闭不会报错）。"""
-        for server_name in list(self._clients.keys()):
-            client = self._clients.pop(server_name)
-            try:
-                await client.close()
-            except Exception:
-                # 关闭失败不该覆盖本轮已经拿到的证据：连接是资源，不是结论。
-                pass
+        await self._close_clients(self._clients)
 
 
 def attach_middleware(tool, middleware):

@@ -20,6 +20,7 @@ expect 里出现的每个字段都必须与实现输出深度相等；未出现�
 账本记录本身就有顶层 error 字段，因此「含 error 即抛错」只对两种形态成立：
 error 带 messageIncludes，或 expect 只有 error 一个键且 error.type 是错误类型名。
 其余情况（error 为 null、或带 code、kind、message 的业务对象）按普通字段比对。
+期望抛错时 error.code 写了就逐字相等（错误码是跨包识别依据，不靠 isinstance）。
 
 【两处 harness 专有断言】
   - systemPromptContainsInOrder：若干子串按给定顺序出现在 systemPrompt 里。
@@ -56,6 +57,12 @@ from sdk_py.errors import is_plain_object  # noqa: E402
 from sdk_py.ledger import build_ledger_record  # noqa: E402
 from sdk_py.mount_planner import build_allowlist, build_mount_plan  # noqa: E402
 from sdk_py.profile_client import validate_profile  # noqa: E402
+from sdk_py.scene import (  # noqa: E402
+    intent_rules_of,
+    match_intent,
+    normalize_intent_rules,
+    resolve_scene,
+)
 
 
 def _dispatch_build_mount_plan(payload, base_profile):
@@ -115,6 +122,32 @@ def _dispatch_extract_tool_result_text(payload, base_profile):
     return {'text': extract_tool_result_text(payload.get('value'))}
 
 
+def _dispatch_normalize_intent_rules(payload, base_profile):
+    del base_profile
+    return normalize_intent_rules(payload.get('rules'))
+
+
+def _dispatch_match_intent(payload, base_profile):
+    """零命中时 match_intent 返回 None，包成 {candidate: None} 才能用子集断言表达空。"""
+    del base_profile
+    return {'candidate': match_intent(payload.get('task'), payload.get('rules'))}
+
+
+def _dispatch_resolve_scene(payload, base_profile):
+    del base_profile
+    return resolve_scene({
+        'task': payload.get('task'),
+        'rules': payload.get('rules'),
+        'lastScene': payload.get('lastScene'),
+        'defaultScene': payload.get('defaultScene'),
+    })
+
+
+def _dispatch_intent_rules_of(payload, base_profile):
+    del base_profile
+    return {'rules': intent_rules_of(payload.get('profile'))}
+
+
 # target 到调用方式的映射。每个分派器接收 (input, baseProfile) 并返回实现输出。
 TARGETS = {
     'buildMountPlan': _dispatch_build_mount_plan,
@@ -127,6 +160,11 @@ TARGETS = {
     'isToolAllowed': _dispatch_is_tool_allowed,
     'toolArgumentView': _dispatch_tool_argument_view,
     'extractToolResultText': _dispatch_extract_tool_result_text,
+    # 场景解析：四个函数共用一个用例文件，同样靠用例级 target 分派。
+    'normalizeIntentRules': _dispatch_normalize_intent_rules,
+    'matchIntent': _dispatch_match_intent,
+    'resolveScene': _dispatch_resolve_scene,
+    'intentRulesOf': _dispatch_intent_rules_of,
 }
 
 
@@ -253,6 +291,13 @@ def compare_error(expected_error, error, diffs):
     expected_type = expected_error.get('type')
     if isinstance(expected_type, str) and name != expected_type:
         diffs.append('error.type：期望 ' + expected_type + '，实际 ' + name + '（' + str(error) + '）')
+    # 错误码是跨包识别的依据（不靠 isinstance）：expect 写了 code 就必须逐字相等。
+    # 只有写了才比，既有用例不受影响。
+    expected_code = expected_error.get('code')
+    if isinstance(expected_code, str):
+        code = getattr(error, 'code', None)
+        if code != expected_code:
+            diffs.append('error.code：期望 ' + _short_json(expected_code) + '，实际 ' + _short_json(code))
     message = str(error)
     includes = expected_error.get('messageIncludes')
     if isinstance(includes, list):

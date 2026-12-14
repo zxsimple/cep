@@ -32,7 +32,11 @@ export {
   createCliChannel,
   expandTemplate,
   expandArgsTemplate,
-  parseEvidenceText
+  parseEvidenceText,
+  normalizeIntentRules,
+  matchIntent,
+  resolveScene,
+  intentRulesOf
 } from '../../sdk-ts/src/index.js'
 
 /**
@@ -56,5 +60,6 @@ export {
   isCepApiError,
   isCepUnavailableError,
   shouldFailClosed,
-  classifyCepError
+  classifyCepError,
+  SceneUnresolvedError as SdkSceneUnresolvedError
 } from '../../sdk-ts/src/index.js'

@@ -19,6 +19,12 @@
  *   7. 形态不合法的规则被跳过并告警，不影响其余规则；
  *   8. 同分规则按声明顺序确定（确定性，避免同一句话落在不同场景）。
  *
+ * 【归一化与纯匹配已下沉到 SDK】
+ * 本轮把 normalizeIntentRules 与 matchIntent 收进 sdk-ts 的 scene 模块，三个宿主共用
+ * 同一份实现（契约用例见 sdk/spec/cases/scene-resolution.json，跨语言差分见 sdk-diff）。
+ * 本文件因此分两段：前半段测 SDK 的纯函数，后半段测本宿主的薄封装（会话记忆与日志）。
+ * 用例一条不删，只把 import 指向 SDK；断言的强度不变。
+ *
  * 运行：node --test test/scene-resolver.test.mjs
  *
  * 约定：本文件不使用反引号与模板字符串；注释与断言说明使用中文全角标点。
@@ -27,7 +33,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { SceneUnresolvedError, createSceneResolver, matchIntent, normalizeIntentRules } from '../src/scene-resolver.js'
+import {
+  SdkSceneUnresolvedError,
+  matchIntent,
+  normalizeIntentRules
+} from '../src/sdk.js'
+import { createSceneResolver } from '../src/scene-resolver.js'
 
 /** 时效场景的意图规则（与真实 Profile 同形）。 */
 const TIMELINESS_RULE = {
@@ -178,15 +189,15 @@ test('同分规则按声明顺序确定，结果可复现', () => {
   const ruleB = { rule_id: 'b', keywords: ['滞留', '延误'], entities: [], score: 0.5, profile: 'scene-b' }
   const text = '时效、转运、滞留、延误 这四个词都出现了'
 
-  const first = matchIntent(text, normalizeIntentRules([ruleA, ruleB]).rules)
+  const first = matchIntent(text, [ruleA, ruleB])
   for (let index = 0; index < 10; index += 1) {
-    const again = matchIntent(text, normalizeIntentRules([ruleA, ruleB]).rules)
+    const again = matchIntent(text, [ruleA, ruleB])
     assert.equal(again.scene, first.scene, '同分时必须确定性收敛')
   }
   assert.equal(first.scene, 'scene-a', '声明更早的规则胜出')
 
   // 命中数更多的一方必须胜出，声明顺序不能压过证据。
-  const stronger = matchIntent(text, normalizeIntentRules([ruleB, { ...ruleA, keywords: ['时效', '转运', '延误'] }]).rules)
+  const stronger = matchIntent(text, [ruleB, { ...ruleA, keywords: ['时效', '转运', '延误'] }])
   assert.equal(stronger.hits, 3)
 })
 
@@ -199,7 +210,7 @@ test('空任务不命中任何规则，也不抛错', () => {
 
 test('SceneUnresolvedError 截断过长任务文本', () => {
   const long = '这是一段没有任何业务关键词的超长任务文本'.repeat(10)
-  const error = new SceneUnresolvedError(long, ['a'])
+  const error = new SdkSceneUnresolvedError(long, ['a'])
   assert.ok(error.message.length < long.length, '错误信息不得原样贴上整段长文')
   assert.ok(error.message.includes('…'), '截断处要有省略号')
 })

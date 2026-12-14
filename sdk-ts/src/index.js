@@ -100,6 +100,16 @@ export {
   OUTCOMES,
   MAX_BATCH_RECORDS
 } from './ledger.js'
+// 场景解析：用 Profile 下发的意图规则在本地判定场景。
+// 纯函数（resolveScene 只算不记）是硬约束：会话记忆由适配器持有，否则同一份输入在
+// 不同调用序下得到不同结论，契约用例与跨语言差分都无从谈起。
+export {
+  normalizeIntentRules,
+  matchIntent,
+  resolveScene,
+  intentRulesOf,
+  SceneUnresolvedError
+} from './scene.js'
 export { checkDecoupled, DECOUPLED_CHECK_NAMES } from './decoupled.js'
 export { loadSkillBodies, stripFrontmatter } from './skill-bodies.js'
 export { canonicalJson, contentDigest, fingerprint8, sha256Hex } from './canonical.js'

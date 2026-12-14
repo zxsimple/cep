@@ -50,6 +50,10 @@ export {
 
 export { buildManifestRecord, contentDigest, createManifestLedger, OUTCOMES } from './manifest-ledger.js'
 
+// 场景解析的会话侧封装：判定语义在 SDK（sdk-ts 的 scene 模块），这里只导出带记忆的
+// 那一层。三个宿主共用同一份确定性规则，「命中即采用、零命中沿用上一次」才不会各写一遍。
+export { createSceneTracker } from './scene-tracker.js'
+
 export {
   classifyTurnFailure,
   createClaudeRuntime,
@@ -69,6 +73,10 @@ export { CODE_ROOT, isoWithOffset, resolveClaudeHome, ROOT_HINTS, RUNTIME_ROOT }
 export {
   buildAllowlist,
   checkDecoupled,
+  intentRulesOf,
+  matchIntent,
+  normalizeIntentRules,
+  resolveScene,
   extractToolResultText,
   filterArguments,
   isToolAllowed,

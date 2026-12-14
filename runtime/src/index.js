@@ -39,10 +39,11 @@ import { createManifestLedger, newUlid } from './ledger.js'
 import { ProfileSchemaError, createProfileClient, resolveCepHome } from './profile.js'
 import { createProviderClient } from './provider.js'
 import { CODE_ROOT, ROOT_HINTS, providerEnvOf } from './roots.js'
-import { SceneUnresolvedError, createSceneResolver, rulesOfProfile } from './scene-resolver.js'
+import { createSceneResolver } from './scene-resolver.js'
 import {
   SdkCepApiError,
   SdkProfileSchemaError,
+  SdkSceneUnresolvedError,
   buildMountPlan,
   createCliChannel,
   createMcpChannel,
@@ -51,7 +52,8 @@ import {
   loadSkillBodies,
   mergeToolArguments,
   shutdownAllMcp,
-  toolArgumentView
+  toolArgumentView,
+  intentRulesOf
 } from './sdk.js'
 
 /** Cordis 插件名；同时作为所有注入消息的 source.kind（C3）。 */
@@ -224,7 +226,7 @@ export async function apply(ctx, config) {
   }
   // 场景解析器：规则来自 Profile，缺省场景来自配置，记忆按 agent 分。
   const resolver = createSceneResolver({
-    rules: mounted === null ? [] : rulesOfProfile(mounted.profile),
+    rules: mounted === null ? [] : intentRulesOf(mounted.profile),
     defaultScene: settings.scene,
     logger
   })
@@ -266,7 +268,7 @@ export async function apply(ctx, config) {
       try {
         resolution = resolver.resolve(effectiveTask, agent)
       } catch (error) {
-        if (error instanceof SceneUnresolvedError && settings.failOpen === true) {
+        if (error instanceof SdkSceneUnresolvedError && settings.failOpen === true) {
           logger.warn('本轮场景解析失败，按 failOpen 不注入回合段：' + describeError(error))
           return decision
         }

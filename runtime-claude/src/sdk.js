@@ -32,6 +32,7 @@ export {
   endpointSignature,
   extractToolResultText,
   fetchProfile,
+  readCachedProfile,
   filterArguments,
   isCepApiError,
   isCepUnavailableError,
@@ -48,5 +49,9 @@ export {
   stripDeclarativeKeys,
   toolArgumentView,
   validateProfile,
+  normalizeIntentRules,
+  matchIntent,
+  resolveScene,
+  intentRulesOf,
   writeLedgerLine
 } from '../../sdk-ts/src/index.js'

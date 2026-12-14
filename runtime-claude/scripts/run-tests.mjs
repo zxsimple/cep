@@ -27,12 +27,12 @@ const DEFAULT_GLOB = join(resolve(SCRIPT_DIR, '..'), 'test', '*.test.mjs')
 const GLOB = process.env.CEP_CLAUDE_TEST_GLOB ?? DEFAULT_GLOB
 
 // 用例数下限：Profile 挂载与接入计划 16 例、运行时与账本 11 例、公共门面 3 例、
-// 消息摘要 8 例，加上本轮补上的 D1（Skill 正文注入）与 D2（声明性键过滤）各 1 例，
-// 合计 41 例。改造前是 38 例，没有任何一条被删除或降级——通用的挂载/账本/过滤行为
-// 改由 SDK 承担后，断言仍然逐个保留并多了两条。
+// 消息摘要 8 例、既有两条边界（Skill 正文注入、声明性键过滤）各 1 例，加上本轮新增的
+// 场景解析接线 6 例（命中、零命中沿用、无记忆无默认抛错、端到端多轮、无缓存保持当前
+// 场景、有缓存按解析结果切换），合计 47 例。改造前是 38 例，没有任何一条被删除或降级。
 // 低于下限说明有测试文件没被发现（glob 写错、后缀不对），那种「绿」是假的，
 // 必须让运行器直接失败。
-const MIN_TESTS = Number(process.env.CEP_CLAUDE_MIN_TESTS ?? '41')
+const MIN_TESTS = Number(process.env.CEP_CLAUDE_MIN_TESTS ?? '47')
 
 const child = spawn(process.execPath, ['--test', GLOB], {
   stdio: ['ignore', 'pipe', 'pipe']

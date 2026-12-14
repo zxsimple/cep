@@ -8,6 +8,7 @@
 【本包向 sdk-py 要了什么】
 fetch_profile、build_mount_plan、load_skill_bodies、merge_tool_arguments、
 filter_arguments、build_ledger_record、write_ledger_line、check_decoupled，
+场景解析的纯函数（normalize_intent_rules / match_intent / resolve_scene / intent_rules_of），
 以及三个适配器助手：is_tool_allowed（白名单闸门）、tool_argument_view（默认参数视图）、
 extract_tool_result_text（工具结果取文本）。这三件事本身是宿主无关的消费逻辑，收在 SDK
 里；本包只保留「把它们的结论翻成 AgentScope 的异常与消息结构」这一段。
@@ -41,7 +42,8 @@ from .mcp_mount import (
 from .mount import SKILL_SECTION_PREFIX, build_context, compose_system_prompt, fetch_context
 from .paths import CODE_ROOT, ROOT_HINTS, RUNTIME_ROOT, resolve_home, resolve_node_executable
 from .results import extract_evidence, message_tool_results
-from .runtime import OUTCOMES, AgentScopeRuntime, attach_middleware
+from .scene_tracker import SceneTracker
+from .runtime import OUTCOMES, RESOLVED_BY_AGENT_DEFAULT, AgentScopeRuntime, attach_middleware
 from .scripted_model import ScriptedChatModel
 
 __version__ = '0.1.0'
@@ -54,6 +56,8 @@ __all__ = [
     'RUNTIME_LABEL',
     'SKILL_SECTION_PREFIX',
     'ScriptedChatModel',
+    'SceneTracker',
+    'RESOLVED_BY_AGENT_DEFAULT',
     'ToolNotAllowedError',
     'allowed_tools_by_server',
     'assert_tool_allowed',

@@ -394,6 +394,17 @@ test('第三轮零命中沿用第一轮场景，不再失败', async () => {
     assert.equal(third.decided.messages.length, 2, '第三轮必须照常注入')
     assert.ok(third.text.includes('场景：timeliness-analysis'), '必须沿用第一轮解析出的场景')
     assert.ok(third.text.includes('"definition_version":"v2.3"'), '口径约束不得因为零命中而丢失')
+
+    // 光看注入文本分不清「沿用记忆」与「用配置兜底」——本例的配置场景恰好也是
+    // timeliness-analysis。因此必须看账本的解析来源：第三轮必须是 memory。
+    const records = readLedger(home)
+    const followed = records.find(
+      (item) => item.decisions !== undefined && item.decisions !== null &&
+        item.decisions.resolution !== undefined && item.decisions.resolution.reason === 'memory'
+    )
+    assert.notEqual(followed, undefined, '第三轮必须留下一条 reason=memory 的账本记录')
+    assert.equal(followed.profile, 'timeliness-analysis', '账本口径必须与第一轮相同')
+    assert.equal(followed.resolved_by, 'agent_default', '沿用的账本口径必须是 agent_default')
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

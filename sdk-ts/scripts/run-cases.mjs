@@ -16,7 +16,8 @@
  * 账本记录本身就有顶层 error 字段，因此「含 error 即抛错」只对两种形态成立：
  * error 带 messageIncludes，或 expect 只有 error 一个键且 error.type 是错误类型名。
  * 其余情况（error 为 null、或带 code/kind/message 的业务对象）按普通字段比对。
- * 期望抛错时 error.type 必须与错误名相等，messageIncludes 每个子串都必须出现。
+ * 期望抛错时 error.type 必须与错误名相等，messageIncludes 每个子串都必须出现；
+ * error.code 写了就逐字相等（错误码是跨包识别依据，不靠 instanceof）。
  *
  * 【用例级 target 优先】
  * 个别用例的主题与探测函数不同（例如 argument-merge 组里那条断言 plan.toolArguments
@@ -52,7 +53,11 @@ import {
   validateProfile,
   isToolAllowed,
   toolArgumentView,
-  extractToolResultText
+  extractToolResultText,
+  normalizeIntentRules,
+  matchIntent,
+  resolveScene,
+  intentRulesOf
 } from '../src/index.js'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -88,7 +93,20 @@ const TARGETS = {
   // 取文本的分派包成 {text}，这样 expect 能直接写「取到的是哪段文本」，而不是只断言长度。
   isToolAllowed: (input) => isToolAllowed(input.plan, input.toolName),
   toolArgumentView: (input) => toolArgumentView(input.plan, input.toolName),
-  extractToolResultText: (input) => ({ text: extractToolResultText(input.value) })
+  extractToolResultText: (input) => ({ text: extractToolResultText(input.value) }),
+  // 场景解析：四个函数共用一个用例文件，同样靠用例级 target 分派。
+  // 零命中时 matchIntent 返回 null，包成 {candidate: null} 才能用子集断言表达
+  // 「这里就该是空的」——直接拿 null 与 expect 对象比只会得到一句「期望对象」。
+  normalizeIntentRules: (input) => normalizeIntentRules(input.rules),
+  matchIntent: (input) => ({ candidate: matchIntent(input.task, input.rules) }),
+  resolveScene: (input) =>
+    resolveScene({
+      task: input.task,
+      rules: input.rules,
+      lastScene: input.lastScene,
+      defaultScene: input.defaultScene
+    }),
+  intentRulesOf: (input) => ({ rules: intentRulesOf(input.profile) })
 }
 
 /** 命令行参数解析结果。 */
@@ -230,6 +248,14 @@ function compareError(expectError, error, diffs) {
   const name = isPlainObject(error) || error instanceof Error ? String(error.name) : typeof error
   if (typeof expectError.type === 'string' && name !== expectError.type) {
     diffs.push('error.type：期望 ' + expectError.type + '，实际 ' + name + '（' + String(error) + '）')
+  }
+  // 错误码是跨包识别的依据（不靠 instanceof）：expect 写了 code 就必须逐字相等。
+  // 只有写了才比，既有用例不受影响。
+  if (typeof expectError.code === 'string') {
+    const code = isPlainObject(error) || error instanceof Error ? error.code : undefined
+    if (code !== expectError.code) {
+      diffs.push('error.code：期望 ' + JSON.stringify(expectError.code) + '，实际 ' + JSON.stringify(code))
+    }
   }
   const message = error instanceof Error ? error.message : String(error)
   const includes = Array.isArray(expectError.messageIncludes) ? expectError.messageIncludes : []

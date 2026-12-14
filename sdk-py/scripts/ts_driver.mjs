@@ -15,6 +15,10 @@
  *   request.mode = helpers：读 casesPath 指向的数组（每项含 fn 与调用参数），
  *     逐项算三个适配器助手的返回值并渲染成规范化文本与摘要。三个助手两侧同名同义，
  *     因此差分不需要额外翻译层。
+ *   request.mode = scene：读 casesPath 指向的数组（每项含 fn 与调用参数），
+ *     逐项算场景解析四个函数的结果。抛错时回 {error: {name, message, code,
+ *     availableScenes}}——错误文案也是契约的一部分，只比名字会漏掉「两种语言各自
+ *     编一句提示」这种漂移。
  *
  * 输出到标准输出：一个 JSON 对象 {results: [...]}。
  *
@@ -31,9 +35,16 @@ const PACKAGE_ROOT = resolve(SCRIPT_DIR, '..')
 const REPO_ROOT = resolve(PACKAGE_ROOT, '..')
 
 const { canonicalJson, sha256Hex } = await import(resolve(REPO_ROOT, 'sdk-ts', 'src', 'canonical.js'))
-const { buildMountPlan, isToolAllowed, toolArgumentView, extractToolResultText } = await import(
-  resolve(REPO_ROOT, 'sdk-ts', 'src', 'index.js')
-)
+const {
+  buildMountPlan,
+  isToolAllowed,
+  toolArgumentView,
+  extractToolResultText,
+  normalizeIntentRules,
+  matchIntent,
+  resolveScene,
+  intentRulesOf
+} = await import(resolve(REPO_ROOT, 'sdk-ts', 'src', 'index.js'))
 
 /**
  * 适配器助手的分派表：函数名与调用方式。取文本包成 {text}，与 Python 侧同构。
@@ -43,6 +54,38 @@ const HELPER_CALLS = {
   isToolAllowed: (item) => isToolAllowed(item.plan, item.toolName),
   toolArgumentView: (item) => toolArgumentView(item.plan, item.toolName),
   extractToolResultText: (item) => ({ text: extractToolResultText(item.value) })
+}
+
+/**
+ * 场景解析的分派表：与 Python 侧同名同义。matchIntent 与 intentRulesOf 的返回值
+ * 分别包成 {candidate} 与 {rules}，让「零命中」与「空规则」也能被规范化文本表达
+ * （null 与 [] 在规范化 JSON 里是不同的值，包装后两侧比较的是同一层语义）。
+ * @type {Record<string, (item: any) => any>}
+ */
+const SCENE_CALLS = {
+  normalizeIntentRules: (item) => normalizeIntentRules(item.rules),
+  matchIntent: (item) => ({ candidate: matchIntent(item.task, item.rules) }),
+  resolveScene: (item) =>
+    resolveScene({
+      task: item.task,
+      rules: item.rules,
+      lastScene: item.lastScene,
+      defaultScene: item.defaultScene
+    }),
+  intentRulesOf: (item) => ({ rules: intentRulesOf(item.profile) })
+}
+
+/**
+ * 把一次抛错渲染成可比对的形状。
+ * @param {unknown} error 捕获到的异常。
+ * @returns {object} 含 name、message、code、availableScenes 的对象。
+ */
+function renderError(error) {
+  const name = String(error && error.name === undefined ? 'Error' : error.name)
+  const message = String(error && error.message === undefined ? error : error.message)
+  const code = error && typeof error.code === 'string' ? error.code : null
+  const scenes = error && Array.isArray(error.availableScenes) ? error.availableScenes.slice() : []
+  return { error: { name, message, code, availableScenes: scenes } }
 }
 
 /**
@@ -85,6 +128,18 @@ if (request.mode === 'canonical') {
       return render(call(item))
     } catch (error) {
       return { error: { name: String(error && error.name === undefined ? 'Error' : error.name) } }
+    }
+  })
+} else if (request.mode === 'scene') {
+  const items = JSON.parse(readFileSync(request.casesPath, 'utf8'))
+  results = items.map((item) => {
+    try {
+      const call = SCENE_CALLS[item.fn]
+      if (call === undefined) throw new Error('未知的场景解析函数名：' + String(item.fn))
+      return render(call(item))
+    } catch (error) {
+      // 场景解析的抛错是契约的一部分（错误类型、错误码、错误文案），必须整体回传。
+      return render(renderError(error))
     }
   })
 } else {

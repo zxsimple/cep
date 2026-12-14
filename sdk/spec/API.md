@@ -28,7 +28,7 @@
 
 ### 1.1 纯函数是硬约束
 
-七个函数里，四个是**严格纯函数**：`buildMountPlan`、`mergeToolArguments`、`filterArguments`、`buildAllowlist`。
+七个函数里，四个是**严格纯函数**：`buildMountPlan`、`mergeToolArguments`、`filterArguments`、`buildAllowlist`。场景解析的 `normalizeIntentRules`、`matchIntent`、`resolveScene`、`intentRulesOf` 同样是严格纯函数（会话记忆由调用方持有，见 3.9）。
 
 - 不读盘、不联网、不读机器时钟、不读 process.env；
 - 所有环境事实（根目录、Node 可执行文件、Provider 环境变量、宿主能力）都由参数显式传入；
@@ -215,7 +215,7 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 
 已加实测反证：临时注入一条 `expect: {}` 的用例，harness 报「空 expect 在子集比对下永远通过」并以退出码 2 退出；移除后回到 91 条全过、退出码 0。
 
-## 3. 七个核心函数与三个适配器助手
+## 3. 七个核心函数、三个适配器助手与四个场景解析函数
 
 签名用伪代码描述，不绑定语言。所有 options 都是可选对象，缺省语义逐项写明。
 
@@ -612,6 +612,123 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 
 **为什么取不到时返回空串而不是抛错**：调用方要能区分「没内容」与「报错」——前者是事实（工具确实没返回），后者是故障。合成异常后，摘要与账本只能写成「不知道」。
 
+### 3.9 场景解析（四个）
+
+与 3.8 同属「不是核心函数，但每个宿主都会各写一遍」的那一类：它们不改变 CEP 契约，只规定「用 Profile 下发的意图规则在运行时侧判定场景」这件事必须怎么做。
+
+**为什么必须下沉**：改造前每轮把任务文本发给 CEP 的 `/v1/context/resolve`，由服务端跑优先级链。这条链路有两个实测缺陷：
+
+1. 多轮对话第三轮 `SCENE_UNRESOLVED`：任务「那改善建议呢，按 SOP 该怎么做」不含任何关键词，服务端 Fail Closed。可在人看来它仍属同一场景，只是没提业务名词；
+2. 口径只能靠每轮任务文本命中指标名来倒推，第二轮 `definition_version` 静默丢失。
+
+因此规则随 Profile 下发到本地，判据固定为**「命中即采用、零命中沿用上一次」**。下沉前只有 DSH 一个宿主有本地解析，Claude 与 AgentScope 用配置里固定的场景——那两个宿主上「多轮对话丢场景」的缺陷仍然存在。
+
+**为什么状态必须外置**：最早的实现内部持有一个按会话记「上一次场景」的 Map。带状态的东西没法进契约用例，也没法跨语言比对：同一个输入在不同的调用序下会得到不同结论。现在 `resolveScene` 只算不记，上一次场景由 `lastScene` 入参传入；适配器自己保留那份会话记忆（一个 Map，几行代码），每次把 `lastScene` 取出来传进去、把结果里的 `scene` 存回去。
+
+#### 3.9.1 规则形态
+
+Profile 里编译后的规则长这样（字段名属于 Profile，不属于适配器）：
+
+    { rule_id: 'rule_f923da3d3ce51e7f', keywords: ['时效', '转运', '延误', '滞留', '华南'],
+      entities: ['华南区域', '转运中心', '干线'], score: 0.95, profile: 'timeliness-analysis' }
+
+#### 3.9.2 normalizeIntentRules
+
+    normalizeIntentRules(rules) -> { rules, skipped }
+
+**用途**：丢掉形态不合法、无法参与匹配的条目。**不抛错**是刻意的：规则是配置资产，坏一条不该让整个场景不可用；但也不能静默——调用方拿到 `skipped` 计数就知道有几条被跳过。
+
+| 输入 | 处置 |
+| --- | --- |
+| 非数组 | `{rules: [], skipped: 0}`（这不是「有条目被跳过」，而是「根本没有规则」） |
+| 非对象条目（`null`、字符串、数字、数组） | 跳过，`skipped` 加一 |
+| `profile` 非非空串（缺失、`null`、全空白） | 跳过，`skipped` 加一 |
+| `keywords` 与 `entities` 各做：只留字符串 → `trim` → 去空串 | 两者都为空时跳过，`skipped` 加一 |
+| `rule_id` 非空串 | 用 `rule_id`；否则**回落成 `profile` 名**（空串不是标识，写进账本等于没写） |
+| `score` 是有限数 | 原样保留；否则取 `0` |
+
+**布尔不是数字**：TS 的 `Number.isFinite(true)` 为假，而 Python 的 `bool` 是 `int` 子类、`math.isfinite(True)` 为真。Python 实现必须显式排除布尔，否则同一份规则在两侧算出不同得分。
+
+**输出**：`rules` 里的每条是 `{ruleId, profile, keywords, entities, score}`。键名以 TS 侧为准（驼峰），Python 内部同样用驼峰字典——两侧的规范化 JSON 必须逐字节相同，不做蛇形转换。
+
+#### 3.9.3 matchIntent
+
+    matchIntent(task, rules) -> 候选 | null
+
+**用途**：对一段任务文本做一次纯匹配（无状态、无副作用）。入参直接收 Profile 下发的规则**原文**，内部先归一化再匹配：调用方不需要先调一次 `normalizeIntentRules`，少了「忘了归一化」这类错。
+
+**匹配口径是子串包含**，不是分词：关键词与实体都是中文词，中文之间没有词边界；用正则或分词只会引入不可复现的差异。子串包含在审计时能对着原文逐字核对，这是这套规则唯一需要的性质。
+
+**候选形态**：
+
+    { scene, ruleId, score, keywords, entities, hits, order }
+
+`keywords` 与 `entities` 是**命中的词**（保持规则里的声明顺序），`hits` 是两者数量之和，`order` 是**归一化后**的下标（被跳过的坏规则不占位）。
+
+**择优顺序**（顺序即优先级）：
+
+1. `hits` 多者胜；
+2. 命中**关键词**多者胜（关键词比实体更能说明「这句话在讲哪类业务」）；
+3. `score` 大者胜（Profile 编译期给出的先验）；
+4. 声明更早者胜（兜底：两条规则完全同分时，每次都必须给出同一个结论，否则同一个会话里同一句话可能落到不同场景）。
+
+**零命中返回 `null`**，不是「一个空候选」：调用方要能区分「没有规则适用」与「规则适用但没词」，前者必须走记忆兜底，后者是配置错。
+
+| 输入 | 结果 |
+| --- | --- |
+| 空任务 / 全空白任务 | `null` |
+| 规则非数组 / 空数组 | `null` |
+| 命中总数 0 | 不算候选（继续看下一条） |
+
+#### 3.9.4 resolveScene
+
+    resolveScene({ task, rules, lastScene, defaultScene }) -> 解析结果
+    lastScene 与 defaultScene 可省略或为空
+
+**用途**：带记忆与默认场景的解析。**纯函数**：不读盘、不联网、不读时钟，同一份输入两次调用必须得到逐字段相同的结果。
+
+**四种结局**（顺序即优先级）：
+
+| # | 条件 | reason | resolvedBy | scene |
+| --- | --- | --- | --- | --- |
+| 1 | 命中意图规则 | `intent_rules` | `intent_rules` | 规则声明的 `profile` |
+| 2 | 未命中，但有 `lastScene` | `memory` | `agent_default` | `lastScene` |
+| 3 | 未命中、无记忆，但有 `defaultScene` | `configured` | `agent_default` | `defaultScene` |
+| 4 | 三者都没有 | 抛 `SceneUnresolvedError` | —— | —— |
+
+`resolvedBy` 与账本的 `resolved_by` 词表对齐：命中规则是 `intent_rules`，其余两种在语义上属 L2「Agent 默认场景」，不是用户显式选择。
+
+**输出**：`{scene, matched, ruleId, keywords, entities, reason, resolvedBy}`。`matched` 只在结局 1 为 `true`；未命中时 `ruleId` 为 `null`、两个词表为空数组。
+
+**入参归一化**：`lastScene` 与 `defaultScene` 先 `trim`，全空白与非字符串按「没有」处理——适配器可能把空串存进记忆，若原样回落到空场景，返回的 `scene` 就是个空名字，落账时才炸。
+
+**适配器的记法**：把结果里的 `scene` **原样存回**会话记忆即可，不要只在 `reason` 为 `configured` 时存。原因：结局 3 也会写记忆，因此第二轮的 `reason` 会从 `configured` 变成 `memory`——少记这一次，多轮对话里 `reason` 的序列就与改动前的服务端口径对不上。
+
+#### 3.9.5 intentRulesOf
+
+    intentRulesOf(profile) -> 规则数组
+
+**用途**：唯一一处「知道 Profile 字段叫 `intent_rules`」的读取点。适配器只认这个入口，Profile 改字段名时不必在三个宿主里各找一遍——这是「适配器里不许出现 Profile 字段名」这条硬判据的落点。
+
+**返回**：规则原文的**浅拷贝**（调用方排序或改写不得污染 Profile 对象）。`profile` 为 `null`、非对象、没有该字段、或该字段不是数组时一律返回空数组——**零规则是合法状态**（还没配场景解析），不是错误。
+
+#### 3.9.6 SceneUnresolvedError
+
+    SceneUnresolvedError(task, availableScenes) -> Error
+    name = 'SceneUnresolvedError', code = 'SCENE_UNRESOLVED', allowContinue = false
+
+`code` 与服务端的 `SCENE_UNRESOLVED` 对齐：调用方按错误码分支时不必区分「服务端拒绝」与「本地拒绝」，两者的处置都是回问用户。除 `code` 外还带 `availableScenes`（去重、保持声明顺序）与 `task`（原文，便于落账）。
+
+**错误文案**（逐字契约，全角标点）：
+
+    本地场景解析失败：任务「<任务截断>」没有命中任何意图规则的关键词或实体，且本会话还没有成功解析过的场景。<hint>请在任务里带上场景关键词，或在配置里用 sceneHint 显式指定场景。
+
+    hint 二选一：
+      没有规则：当前 Profile 没有声明任何意图规则，因此没有可选场景。
+      有规则  ：可选场景：<场景名以「、」连接>。
+
+**任务截断**：任务文本先 `trim`；空任务写成「（空任务）」；超过 40 个字符时截断并加省略号「…」。长度按 **Unicode 码点**计（TS 用 `Array.from`，Python 用切片），与语言无关。按 UTF-16 码元切会让含 emoji 的任务在两种语言里截出不同前缀，「两侧错误文案逐字节相同」这条契约就断了。
+
 ## 4. 用例目录与覆盖矩阵
 
     sdk/spec/
@@ -628,8 +745,9 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
         ledger-record.json         12 条
         profile-validation.json     5 条
         shared-helpers.json        26 条
+        scene-resolution.json      40 条
 
-合计 10 组、120 条用例。
+合计 11 组、160 条用例。
 
 统计口径：以 `make sdk-cases`（TS 侧 harness）与 `make sdk-py-cases`（Python 侧 harness）实际输出的「总计：通过 N」为准；两侧必须读到同一批文件、得到同一个 N。用例数只增不减：新增能力先加用例，再改实现。
 
@@ -672,6 +790,21 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 | 工具结果只取 text 块，不得序列化块结构 | shared-helpers / text-single-block、text-multi-block-joined、text-mixed-non-text-blocks、text-non-text-only-blocks |
 | 嵌套 content / output 与 DSH 的 {text} 都能取到 | shared-helpers / text-nested-content-blocks、text-nested-output-blocks、text-dsh-text-field |
 | 无内容时返回空串，与报错区分 | shared-helpers / text-null、text-empty-array |
+| 关键词与实体按子串包含判定，hits 为两者之和 | scene-resolution / match-keyword-substring、match-entity-substring、match-keywords-and-entities-accumulate |
+| 零命中返回 null，解析时走记忆或配置场景 | scene-resolution / match-zero-hit-is-null、resolve-zero-hit-keeps-memory、resolve-zero-hit-uses-configured-scene |
+| 同分时按声明顺序取更早的那条（比较函数方向） | scene-resolution / match-tie-takes-earlier-declaration |
+| hits 多者胜，即使 score 更低 | scene-resolution / match-hits-win-over-score |
+| 关键词命中数做次级排序键 | scene-resolution / match-keyword-count-breaks-hits-tie |
+| score 只在 hits 与关键词数都相同时才决定胜负 | scene-resolution / match-score-breaks-tie |
+| 空任务 / 空白任务 / 空规则 / 非数组规则一律返回 null（不抛错） | scene-resolution / match-empty-task-is-null、match-blank-task-is-null、match-empty-rules-is-null、match-non-array-rules-is-null |
+| 规则归一化：非对象、profile 空、两个词表都空都计入 skipped | scene-resolution / normalize-skips-malformed-entries、normalize-skips-empty-profile、normalize-skips-empty-word-lists |
+| rule_id 缺失或为空串时回落成 profile 名 | scene-resolution / normalize-rule-id-falls-back-to-profile、normalize-rule-id-empty-string-falls-back |
+| score 非有限数取 0（含布尔与字符串） | scene-resolution / normalize-score-non-finite-defaults-zero |
+| 词表与 profile 两侧空白要被裁掉 | scene-resolution / normalize-trims-words-and-profile |
+| 四种结局：intent_rules / memory / configured / 抛错 | scene-resolution / resolve-hit-uses-intent-rules、resolve-zero-hit-keeps-memory、resolve-zero-hit-uses-configured-scene、resolve-unresolved-throws |
+| 抛错时错误类型、code 与文案（含 40 码点截断与可选场景清单） | scene-resolution / resolve-unresolved-throws、resolve-unresolved-lists-all-scenes、resolve-unresolved-without-rules-says-so、resolve-unresolved-truncates-task、resolve-unresolved-empty-task |
+| 记忆优先于配置场景，空白 lastScene 视为没有记忆 | scene-resolution / resolve-memory-beats-configured、resolve-blank-last-scene-ignored |
+| 从 Profile 取规则：缺字段、非对象、字段非数组都返回空数组 | scene-resolution / intent-rules-of-profile、intent-rules-of-null-profile、intent-rules-of-non-object-profile、intent-rules-of-missing-field、intent-rules-of-non-array-field |
 
 ### 4.2 用例不覆盖什么
 
@@ -680,7 +813,8 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 - ETag 条件请求、304 复用、离线回落（fetchProfile 的具体传输）；
 - Skill 文件是否存在（findMissingAssets 一类的适配器侧校验）；
 - ULID 生成（用例一律注入 manifestId / bundleId）；
-- 真实 MCP 进程握手与工具调用（S2 起真实 mcp-server 验证）。
+- 真实 MCP 进程握手与工具调用（S2 起真实 mcp-server 验证）；
+- **会话记忆本身**：契约用例只能断言纯函数（`resolveScene` 收到 `lastScene` 时怎么算），断不了适配器有没有真的把 `scene` 存回去。这条由两侧的 IO 测试用「命中 → 记忆 → 记忆」三轮对话覆盖（`sdk-ts/test/scene.test.mjs`、`sdk-py/tests/test_scene.py`）。
 
 ## 5. 适配器实现清单
 
@@ -696,7 +830,8 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 8. 每次工具调用前用 toolArgumentView 取默认参数视图、用 mergeToolArguments 合并、用 filterArguments 按 inputSchema 过滤；
 9. 工具结果一律用 extractToolResultText 取文本（不要自己遍历 content 数组）；
 10. 每轮结束用 buildLedgerRecord 落账，定期批量回传；
-11. 自检时调用 checkDecoupled 并张贴证据。
+11. 自检时调用 checkDecoupled 并张贴证据；
+12. 每轮用 intentRulesOf(profile) 取规则、用会话记忆里的场景作为 lastScene 调 resolveScene，再把结果里的 scene 存回记忆（见 3.9.4 的记法）。
 
 超过 200 行说明核心缺能力：应该往 SDK 里加，不是往适配器里堆。三个适配器实测的超标部分正是最后收进 SDK 的三件事（白名单、参数视图、结果取文本）。
 

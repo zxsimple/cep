@@ -23,7 +23,8 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 
 import { buildManifestRecord, createManifestLedger } from './manifest-ledger.js'
 import { buildMountPlan, buildPermissionOptions, findMissingAssets } from './mcp-mount.js'
-import { checkDecoupled as sdkCheckDecoupled, extractToolResultText } from './sdk.js'
+import { createSceneTracker } from './scene-tracker.js'
+import { checkDecoupled as sdkCheckDecoupled, extractToolResultText, intentRulesOf, readCachedProfile } from './sdk.js'
 import { composeSystemPrompt } from './system-prompt.js'
 
 /** 运行时标识，写进账本的 decisions.runtime。 */
@@ -271,6 +272,18 @@ export function createClaudeRuntime(options) {
   let mountState = null
 
   /**
+   * 本会话当前实际生效的场景。与配置里的 scene 分开：配置给的是挂载期的初始场景，
+   * 运行中可能按解析结果切换（见 switchScene），账本必须记实际生效的那个。
+   */
+  let activeScene = scene
+
+  /** 本轮场景解析用的跟踪器：规则来自 Profile，会话记忆由它持有。挂载后才有。 */
+  let tracker = null
+
+  /** 挂载期生效的 Provider 环境变量（场景切换重建接入计划时必须用同一份）。 */
+  let providerEnvInUse = settings.providerEnv
+
+  /**
    * 本轮任务文本，供 canUseTool 替换默认参数里的 {task} 占位符。
    *
    * 为什么用一个可变变量而不是参数：权限选项在挂载期建一次（canUseTool 是个闭包），
@@ -280,20 +293,18 @@ export function createClaudeRuntime(options) {
   let currentTask = ''
 
   /**
-   * 挂载期：取一次 Profile，编出接入计划、权限选项与 system prompt。
-   * @returns {Promise<object>} 挂载状态。
+   * 用一份 Profile 编出挂载状态。
+   *
+   * 挂载期与「按本地缓存切场景」走同一条路径：接入计划、权限选项、system prompt 与
+   * 缺失资产检查必须只有一份实现，否则切场景后会带着半套旧配置跑。
+   * @param {object} profile 已校验的 Profile。
+   * @param {object} meta 来源信息（etag、source、stale、completedAt、latencyMs、requestsAtMount）。
+   * @returns {object} 挂载状态。
    */
-  async function mount(mountOptions) {
-    const overlay = mountOptions === null || mountOptions === undefined ? {} : mountOptions
-    const startedAt = now()
-    const fetched = await profileClient.fetchProfile(scene)
-    const plan = buildMountPlan(fetched.profile, {
-      providerEnv: overlay.providerEnv === undefined ? settings.providerEnv : overlay.providerEnv
-    })
+  function compileState(profile, meta) {
+    const plan = buildMountPlan(profile, { providerEnv: providerEnvInUse })
     const permission = buildPermissionOptions(plan, { getTask: () => currentTask })
     const missing = findMissingAssets(plan)
-    const mountCompletedAt = now()
-
     for (const warning of plan.warnings) logger.warn(warning)
     for (const item of missing.missing) {
       logger.warn(
@@ -301,21 +312,93 @@ export function createClaudeRuntime(options) {
           '（来自 ' + item.toolName + '）。挂载仍然成立，但该能力在调用时必然失败。'
       )
     }
-
     mountState = {
-      profile: fetched.profile,
-      etag: fetched.etag,
-      source: fetched.source,
-      stale: fetched.stale === true,
-      prompt: composeSystemPrompt(fetched.profile, plan),
+      profile,
+      etag: meta.etag === undefined ? null : meta.etag,
+      source: meta.source,
+      stale: meta.stale === true,
+      prompt: composeSystemPrompt(profile, plan),
       plan,
       permission,
       missing: missing.missing,
-      mountCompletedAt,
-      mountLatencyMs: mountCompletedAt - startedAt,
-      requestsAtMount: Array.isArray(profileClient.requestLog) ? profileClient.requestLog.length : 0
+      mountCompletedAt: meta.completedAt,
+      mountLatencyMs: meta.latencyMs,
+      requestsAtMount: meta.requestsAtMount
     }
     return mountState
+  }
+
+  /**
+   * 按本地缓存的 Profile 切场景（不发任何网络请求）。
+   *
+   * 【为什么不静默重挂】切场景等于换掉 system prompt、工具白名单与权限，代价大且可能
+   * 失败。取不到目标场景的 Profile（CEP 只编译了当前场景、本地也没有缓存）时若静默
+   * 重挂，用户会以为换了场景、实际还在用旧口径——这比直接告警并按旧场景作答更坏。
+   * 因此取不到就告警并保持当前场景，这一轮账本的 resolved_by 记 agent_default（沿用），
+   * 而不是 intent_rules（命中）。
+   * @param {string} target 解析出来的目标场景。
+   * @returns {boolean} 是否真的切过去了。
+   */
+  function switchScene(target) {
+    const cached = readCachedProfile({ cacheDir: profileClient.cacheDir, scene: target, logger })
+    if (cached === null) {
+      logger.warn(
+        '本轮任务指向场景 ' + target + '，但与当前会话场景 ' + activeScene +
+          ' 不同，且本地没有该场景的 Profile 缓存：不重挂，继续用当前场景作答。' +
+          '要切到该场景，请按该场景重新挂载（或先让运行时不带该场景取一次 Profile 写入缓存）。'
+      )
+      return false
+    }
+    try {
+      compileState(cached.profile, {
+        etag: cached.etag,
+        // 来源写成 cache：账本里必须能看出这一轮的口径来自本地缓存而不是刚校验过的服务端。
+        source: 'cache',
+        // 缓存没有在本轮被服务端校验过，因此按「未确认新鲜」记，不冒充已验证。
+        stale: true,
+        completedAt: now(),
+        latencyMs: 0,
+        requestsAtMount: mountState === null ? 0 : mountState.requestsAtMount
+      })
+    } catch (error) {
+      logger.warn(
+        '本地缓存的场景 ' + target + ' 无法编译成接入计划，保持当前场景 ' + activeScene +
+          '：' + String(error === null || error === undefined ? '未知错误' : error.message)
+      )
+      return false
+    }
+    activeScene = target
+    logger.info(
+      '已按本地缓存的 Profile 切换场景：' + target +
+        '（缓存时刻 ' + String(cached.fetchedAt === null ? '未知' : cached.fetchedAt) + '）'
+    )
+    return true
+  }
+
+  async function mount(mountOptions) {
+    const overlay = mountOptions === null || mountOptions === undefined ? {} : mountOptions
+    const startedAt = now()
+    if (overlay.providerEnv !== undefined) providerEnvInUse = overlay.providerEnv
+    const fetched = await profileClient.fetchProfile(scene)
+    const mountCompletedAt = now()
+
+    const state = compileState(fetched.profile, {
+      etag: fetched.etag,
+      source: fetched.source,
+      stale: fetched.stale === true,
+      completedAt: mountCompletedAt,
+      latencyMs: mountCompletedAt - startedAt,
+      requestsAtMount: Array.isArray(profileClient.requestLog) ? profileClient.requestLog.length : 0
+    })
+    activeScene = scene
+    // 规则只在这里读一次：从 Profile 取意图规则的知识收在 SDK 的 intentRulesOf 里，
+    // 适配器不认识 intent_rules 这个字段名。
+    tracker = createSceneTracker({
+      rules: intentRulesOf(fetched.profile),
+      defaultScene: scene,
+      logger
+    })
+    return state
   }
 
   /**
@@ -336,9 +419,19 @@ export function createClaudeRuntime(options) {
           '未挂载就执行，等于在没有稳定段与工具约束的情况下让模型自由作答。'
       )
     }
-    const state = mountState
     // 供 canUseTool 替换 {task}：必须在 query() 之前设好，工具回调才拿得到。
     currentTask = prompt
+
+    // 本轮场景：命中即采用、零命中沿用上一次。多轮对话里第三句往往不含任何关键词
+    //（「那改善建议呢，按 SOP 该怎么做」），每轮重新判一次就会把它判成新场景。
+    const resolution = tracker === null ? null : tracker.resolve(prompt)
+    let switchBlocked = false
+    if (resolution !== null && resolution.scene !== activeScene) {
+      switchBlocked = switchScene(resolution.scene) === false
+    }
+    // 切换被拒时这一轮实际用的仍是原场景：账本记实际口径，不记愿望。
+    const resolvedBy = switchBlocked || resolution === null ? 'agent_default' : resolution.resolvedBy
+    const state = mountState
 
     const controller = new AbortController()
     if (run.signal !== undefined && run.signal !== null && typeof run.signal.addEventListener === 'function') {
@@ -447,9 +540,9 @@ export function createClaudeRuntime(options) {
     if (ledger !== null && ledger !== undefined && typeof ledger.append === 'function') {
       const record = buildManifestRecord({
         profile: state.profile,
-        scene,
+        scene: activeScene,
         principal: settings.principal,
-        resolvedBy: 'user_explicit',
+        resolvedBy,
         tools: Array.isArray(state.profile.tools) ? state.profile.tools : [],
         mount: {
           servers: Object.keys(state.plan.servers).sort(),
@@ -471,7 +564,19 @@ export function createClaudeRuntime(options) {
           profile_stale: state.stale,
           ready,
           max_turns: maxTurns,
-          denied_tool_attempts: state.permission.decisions.length
+          denied_tool_attempts: state.permission.decisions.length,
+          // 场景判定过程留痕：命中规则是 intent_rules，沿用与配置兜底都是 agent_default。
+          // switch_blocked 表示「解析出了别的场景，但取不到它的 Profile，于是没切」。
+          resolution: resolution === null
+            ? null
+            : {
+                reason: resolution.reason,
+                rule_id: resolution.ruleId,
+                keywords: resolution.keywords,
+                entities: resolution.entities,
+                requested_scene: resolution.scene,
+                switch_blocked: switchBlocked
+              }
         },
         runtimeLabel: RUNTIME_LABEL,
         latency: { resolve: state.mountLatencyMs, route: 0, build: latencyMs },

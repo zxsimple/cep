@@ -1,0 +1,988 @@
+{
+  "group": "scene-resolution",
+  "description": "锁住本地场景解析：用 Profile 下发的意图规则在运行时侧判定场景，判据是「命中即采用、零命中沿用上一次」。四个函数同在一个文件，因为它们解的是同一个问题的四个层次：规则归一化（normalizeIntentRules）、纯匹配（matchIntent）、带记忆与默认场景的解析（resolveScene）、以及唯一一处从 Profile 取规则的读取点（intentRulesOf）。resolveScene 不带状态——上一次场景由 lastScene 入参传入，这是它可被跨语言比对的前提。",
+  "target": "matchIntent",
+  "howToRun": "按用例级 target 分派：normalizeIntentRules(rules) / matchIntent(task, rules) / resolveScene({task, rules, lastScene, defaultScene}) / intentRulesOf(profile)。matchIntent 的分派把返回值包成 {candidate}，这样零命中可以直接写成 candidate 为 null；intentRulesOf 的分派包成 {rules}。",
+  "cases": [
+    {
+      "id": "normalize-realistic-rule",
+      "description": "Profile 编译出来的真实规则原样通过：rule_id、keywords、entities、score 四个字段都参与匹配，归一化不得改动任何一项。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运", "延误", "滞留", "华南"],
+            "entities": ["华南区域", "转运中心", "干线"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "rules": [
+          {
+            "ruleId": "rule_f923da3d3ce51e7f",
+            "profile": "timeliness-analysis",
+            "keywords": ["时效", "转运", "延误", "滞留", "华南"],
+            "entities": ["华南区域", "转运中心", "干线"],
+            "score": 0.95
+          }
+        ],
+        "skipped": 0
+      }
+    },
+    {
+      "id": "normalize-non-array-rules",
+      "description": "规则不是数组时返回空规则且 skipped 为 0：这不是「有条目被跳过」，而是「根本没有规则」，两种情况在告警口径里必须分开。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": {
+          "0": {
+            "profile": "timeliness-analysis",
+            "keywords": ["时效"]
+          }
+        }
+      },
+      "expect": {
+        "rules": [],
+        "skipped": 0
+      }
+    },
+    {
+      "id": "normalize-null-rules",
+      "description": "规则为 null（Profile 没下发这个字段）同样按「没有规则」处理，不抛错：零规则是合法状态，挂载仍要成立。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": null
+      },
+      "expect": {
+        "rules": [],
+        "skipped": 0
+      }
+    },
+    {
+      "id": "normalize-skips-malformed-entries",
+      "description": "非对象与数组形态的条目一律计入 skipped：规则是配置资产，坏一条不能让整个场景不可用，但也不能静默。四条坏条目一条好条目，skipped 必须是 4。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": [
+          null,
+          "不是对象",
+          42,
+          [],
+          ["profile", "timeliness-analysis"],
+          {
+            "rule_id": "rule_ok",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis",
+            "score": 0.5
+          }
+        ]
+      },
+      "expect": {
+        "rules": [
+          {
+            "ruleId": "rule_ok",
+            "profile": "timeliness-analysis",
+            "keywords": ["时效"],
+            "entities": [],
+            "score": 0.5
+          }
+        ],
+        "skipped": 5
+      }
+    },
+    {
+      "id": "normalize-skips-empty-profile",
+      "description": "profile 缺失、为 null、或全是空白都算没有场景名，必须跳过：场景名是解析结果的落点，空名的规则命中之后没有东西可返回。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": [
+          {
+            "keywords": ["时效"]
+          },
+          {
+            "profile": null,
+            "keywords": ["时效"]
+          },
+          {
+            "profile": "   ",
+            "keywords": ["时效"]
+          }
+        ]
+      },
+      "expect": {
+        "rules": [],
+        "skipped": 3
+      }
+    },
+    {
+      "id": "normalize-skips-empty-word-lists",
+      "description": "keywords 与 entities 去掉空白与非字符串后都为空时，这条规则永远不可能命中，必须计入 skipped，不能留在规则表里冒充「一条有效规则」。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": [
+          {
+            "profile": "timeliness-analysis",
+            "keywords": [],
+            "entities": []
+          },
+          {
+            "profile": "timeliness-analysis",
+            "keywords": ["  ", 123],
+            "entities": [""]
+          },
+          {
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "rules": [],
+        "skipped": 3
+      }
+    },
+    {
+      "id": "normalize-rule-id-falls-back-to-profile",
+      "description": "rule_id 缺失时 ruleId 回落成 profile 名：账本里必须有一个可读的规则标识，用场景名兜底比留空好——留空会让「哪条规则命中的」永远查不出来。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": [
+          {
+            "profile": "timeliness-analysis",
+            "keywords": ["时效"]
+          }
+        ]
+      },
+      "expect": {
+        "rules": [
+          {
+            "ruleId": "timeliness-analysis",
+            "profile": "timeliness-analysis",
+            "keywords": ["时效"],
+            "entities": [],
+            "score": 0
+          }
+        ],
+        "skipped": 0
+      }
+    },
+    {
+      "id": "normalize-rule-id-empty-string-falls-back",
+      "description": "rule_id 是空串（编译器可能给出空占位）同样回落成 profile 名：空串不是标识，写进账本等于没写。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": [
+          {
+            "rule_id": "",
+            "profile": "refund-analysis",
+            "entities": ["退款"]
+          }
+        ]
+      },
+      "expect": {
+        "rules": [
+          {
+            "ruleId": "refund-analysis",
+            "profile": "refund-analysis",
+            "keywords": [],
+            "entities": ["退款"],
+            "score": 0
+          }
+        ],
+        "skipped": 0
+      }
+    },
+    {
+      "id": "normalize-score-non-finite-defaults-zero",
+      "description": "score 不是有限数时取 0：null、字符串、布尔都不算数字。布尔这条是跨语言坑——TS 的 Number.isFinite(true) 为假，而 Python 的 bool 是 int 子类，不显式排除就会让同一份规则在两侧算出不同得分。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": [
+          {
+            "profile": "a-scene",
+            "keywords": ["时效"],
+            "score": null
+          },
+          {
+            "profile": "b-scene",
+            "keywords": ["时效"],
+            "score": "0.9"
+          },
+          {
+            "profile": "c-scene",
+            "keywords": ["时效"],
+            "score": true
+          }
+        ]
+      },
+      "expect": {
+        "rules": [
+          {
+            "ruleId": "a-scene",
+            "profile": "a-scene",
+            "keywords": ["时效"],
+            "entities": [],
+            "score": 0
+          },
+          {
+            "ruleId": "b-scene",
+            "profile": "b-scene",
+            "keywords": ["时效"],
+            "entities": [],
+            "score": 0
+          },
+          {
+            "ruleId": "c-scene",
+            "profile": "c-scene",
+            "keywords": ["时效"],
+            "entities": [],
+            "score": 0
+          }
+        ],
+        "skipped": 0
+      }
+    },
+    {
+      "id": "normalize-trims-words-and-profile",
+      "description": "词表与 profile 两侧的空白都要裁掉，非字符串项丢弃：配置里多打的空格不能变成「永远匹配不上」的隐形规则，也不能让同一个场景被当成两个。",
+      "target": "normalizeIntentRules",
+      "input": {
+        "rules": [
+          {
+            "keywords": ["  时效  ", "", "   ", 123, "转运"],
+            "entities": [" 干线 "],
+            "profile": "  timeliness-analysis  "
+          }
+        ]
+      },
+      "expect": {
+        "rules": [
+          {
+            "ruleId": "timeliness-analysis",
+            "profile": "timeliness-analysis",
+            "keywords": ["时效", "转运"],
+            "entities": ["干线"],
+            "score": 0
+          }
+        ],
+        "skipped": 0
+      }
+    },
+    {
+      "id": "match-keyword-substring",
+      "description": "关键词按子串包含判定：中文没有词边界，「华南区域转运时效下降」里「时效」与「转运」都算命中。用分词或正则会引入不可复现的差异，审计时也无法对着原文逐字核对。",
+      "target": "matchIntent",
+      "input": {
+        "task": "华南区域转运时效下降",
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运", "延误", "滞留", "华南"],
+            "entities": ["华南区域", "转运中心", "干线"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": {
+          "scene": "timeliness-analysis",
+          "ruleId": "rule_f923da3d3ce51e7f",
+          "score": 0.95,
+          "keywords": ["时效", "转运", "华南"],
+          "entities": ["华南区域"],
+          "hits": 4,
+          "order": 0
+        }
+      }
+    },
+    {
+      "id": "match-entity-substring",
+      "description": "实体与关键词走同一套子串判定，但分开记：只有实体命中时 keywords 为空数组，调用方据此就能判断「这句话没说业务名词，只说了场地与环节」。",
+      "target": "matchIntent",
+      "input": {
+        "task": "华南区域干线异常",
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运", "延误", "滞留", "华南"],
+            "entities": ["华南区域", "转运中心", "干线"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": {
+          "scene": "timeliness-analysis",
+          "ruleId": "rule_f923da3d3ce51e7f",
+          "score": 0.95,
+          "keywords": ["华南"],
+          "entities": ["华南区域", "干线"],
+          "hits": 3,
+          "order": 0
+        }
+      }
+    },
+    {
+      "id": "match-keywords-and-entities-accumulate",
+      "description": "两者都命中时 hits 是关键词数与实体数之和：5 个词面同时出现是最强的信号，排序要能区分「命中 5 个」与「命中 1 个」，只看关键词数会把这种句子判成弱匹配。",
+      "target": "matchIntent",
+      "input": {
+        "task": "华南区域转运中心时效延误",
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运", "延误", "滞留", "华南"],
+            "entities": ["华南区域", "转运中心", "干线"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": {
+          "scene": "timeliness-analysis",
+          "ruleId": "rule_f923da3d3ce51e7f",
+          "score": 0.95,
+          "keywords": ["时效", "转运", "延误", "华南"],
+          "entities": ["华南区域", "转运中心"],
+          "hits": 6,
+          "order": 0
+        }
+      }
+    },
+    {
+      "id": "match-zero-hit-is-null",
+      "description": "零命中返回 null，不是「一个空候选」：调用方要能区分「没有规则适用」与「规则适用但没词」，前者必须走记忆兜底，后者是配置错。",
+      "target": "matchIntent",
+      "input": {
+        "task": "今天天气怎么样",
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运"],
+            "entities": ["华南区域"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": null
+      }
+    },
+    {
+      "id": "match-empty-task-is-null",
+      "description": "空任务返回 null：空串里的 includes 对任何非空词都为假，但这里要显式短路——不短路的实现会在归一化与遍历上做无用功，且在任务为 null 时可能抛错。",
+      "target": "matchIntent",
+      "input": {
+        "task": "",
+        "rules": [
+          {
+            "rule_id": "rule_a",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": null
+      }
+    },
+    {
+      "id": "match-blank-task-is-null",
+      "description": "全空白任务同样按空任务处理：任务文本来自用户输入，前后空白与纯空白都要先行归一，否则「只有空格」会被当成一句正常的话。",
+      "target": "matchIntent",
+      "input": {
+        "task": "   \n\t  ",
+        "rules": [
+          {
+            "rule_id": "rule_a",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": null
+      }
+    },
+    {
+      "id": "match-empty-rules-is-null",
+      "description": "规则为空数组时返回 null：零规则是合法状态（Profile 还没配场景），此时解析必须走到「沿用上一次」或「用配置场景」，而不是报配置错。",
+      "target": "matchIntent",
+      "input": {
+        "task": "华南区域转运时效下降",
+        "rules": []
+      },
+      "expect": {
+        "candidate": null
+      }
+    },
+    {
+      "id": "match-non-array-rules-is-null",
+      "description": "规则不是数组时返回 null，不抛错：与 normalizeIntentRules 的口径一致，形态不对等于没有规则，让上层决定是兜底还是报错。",
+      "target": "matchIntent",
+      "input": {
+        "task": "华南区域转运时效下降",
+        "rules": "不是数组"
+      },
+      "expect": {
+        "candidate": null
+      }
+    },
+    {
+      "id": "match-tie-takes-earlier-declaration",
+      "description": "两两同分（hits、关键词数、score 全相同）时取声明更早的那条。这条锁的是比较函数的方向：若把声明顺序的比较写反，同一句话会在两条规则之间来回跳，同一个会话里给出两个场景。",
+      "target": "matchIntent",
+      "input": {
+        "task": "时效",
+        "rules": [
+          {
+            "rule_id": "rule_first",
+            "keywords": ["时效"],
+            "score": 0.5,
+            "profile": "first-scene"
+          },
+          {
+            "rule_id": "rule_second",
+            "keywords": ["时效"],
+            "score": 0.5,
+            "profile": "second-scene"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": {
+          "scene": "first-scene",
+          "ruleId": "rule_first",
+          "score": 0.5,
+          "keywords": ["时效"],
+          "entities": [],
+          "hits": 1,
+          "order": 0
+        }
+      }
+    },
+    {
+      "id": "match-hits-win-over-score",
+      "description": "命中总数优先于 score：命中 3 个词的规则即使 score 只有 0.1，也要赢过命中 1 个词、score 0.99 的规则。反过来会让「写死的高分规则」压过真实证据。",
+      "target": "matchIntent",
+      "input": {
+        "task": "转运时效延误",
+        "rules": [
+          {
+            "rule_id": "rule_narrow",
+            "keywords": ["时效"],
+            "score": 0.99,
+            "profile": "narrow-scene"
+          },
+          {
+            "rule_id": "rule_broad",
+            "keywords": ["时效", "转运", "延误"],
+            "score": 0.1,
+            "profile": "broad-scene"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": {
+          "scene": "broad-scene",
+          "ruleId": "rule_broad",
+          "score": 0.1,
+          "keywords": ["时效", "转运", "延误"],
+          "entities": [],
+          "hits": 3,
+          "order": 1
+        }
+      }
+    },
+    {
+      "id": "match-keyword-count-breaks-hits-tie",
+      "description": "hits 相同时按关键词命中数择优：关键词比实体更能说明「这句话在讲哪类业务」，同样命中 2 个词时，2 个关键词赢过 1 关键词加 1 实体。",
+      "target": "matchIntent",
+      "input": {
+        "task": "时效干线转运",
+        "rules": [
+          {
+            "rule_id": "rule_entity_heavy",
+            "keywords": ["时效"],
+            "entities": ["干线"],
+            "score": 0.5,
+            "profile": "entity-heavy"
+          },
+          {
+            "rule_id": "rule_keyword_heavy",
+            "keywords": ["时效", "转运"],
+            "score": 0.5,
+            "profile": "keyword-heavy"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": {
+          "scene": "keyword-heavy",
+          "ruleId": "rule_keyword_heavy",
+          "score": 0.5,
+          "keywords": ["时效", "转运"],
+          "entities": [],
+          "hits": 2,
+          "order": 1
+        }
+      }
+    },
+    {
+      "id": "match-score-breaks-tie",
+      "description": "hits 与关键词数都相同时按 score 择优：score 是 Profile 编译期给出的先验，声明顺序只是最后的兜底，不能被提前使用。",
+      "target": "matchIntent",
+      "input": {
+        "task": "时效",
+        "rules": [
+          {
+            "rule_id": "rule_low",
+            "keywords": ["时效"],
+            "score": 0.2,
+            "profile": "low-score"
+          },
+          {
+            "rule_id": "rule_high",
+            "keywords": ["时效"],
+            "score": 0.8,
+            "profile": "high-score"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": {
+          "scene": "high-score",
+          "ruleId": "rule_high",
+          "score": 0.8,
+          "keywords": ["时效"],
+          "entities": [],
+          "hits": 1,
+          "order": 1
+        }
+      }
+    },
+    {
+      "id": "match-skips-malformed-rules",
+      "description": "坏规则不参与匹配，也不占用 order：order 是归一化后的下标，若按原数组下标计，被跳过的条目会让两侧实现与账本对不上。",
+      "target": "matchIntent",
+      "input": {
+        "task": "时效",
+        "rules": [
+          null,
+          {
+            "profile": "",
+            "keywords": ["时效"]
+          },
+          {
+            "rule_id": "rule_ok",
+            "keywords": ["时效"],
+            "score": 0.5,
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "candidate": {
+          "scene": "timeliness-analysis",
+          "ruleId": "rule_ok",
+          "score": 0.5,
+          "keywords": ["时效"],
+          "entities": [],
+          "hits": 1,
+          "order": 0
+        }
+      }
+    },
+    {
+      "id": "resolve-hit-uses-intent-rules",
+      "description": "结局一：命中意图规则。reason 与 resolvedBy 都是 intent_rules——这是账本里唯一能证明「场景是按规则推出来的」而不是猜的取值。",
+      "target": "resolveScene",
+      "input": {
+        "task": "华南区域转运时效下降",
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运", "延误", "滞留", "华南"],
+            "entities": ["华南区域", "转运中心", "干线"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ],
+        "lastScene": "refund-analysis",
+        "defaultScene": "other-scene"
+      },
+      "expect": {
+        "scene": "timeliness-analysis",
+        "matched": true,
+        "ruleId": "rule_f923da3d3ce51e7f",
+        "keywords": ["时效", "转运", "华南"],
+        "entities": ["华南区域"],
+        "reason": "intent_rules",
+        "resolvedBy": "intent_rules"
+      }
+    },
+    {
+      "id": "resolve-zero-hit-keeps-memory",
+      "description": "结局二：零命中但有上一次场景。这是本改造要修的实测缺陷——第三轮问「那改善建议呢，按 SOP 该怎么做」不含任何关键词，服务端会 Fail Closed，而人看来它仍属同一场景。",
+      "target": "resolveScene",
+      "input": {
+        "task": "那改善建议呢，按 SOP 该怎么做",
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运"],
+            "entities": ["华南区域"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ],
+        "lastScene": "timeliness-analysis"
+      },
+      "expect": {
+        "scene": "timeliness-analysis",
+        "matched": false,
+        "ruleId": null,
+        "keywords": [],
+        "entities": [],
+        "reason": "memory",
+        "resolvedBy": "agent_default"
+      }
+    },
+    {
+      "id": "resolve-zero-hit-uses-configured-scene",
+      "description": "结局三：零命中、无记忆，但有配置场景。reason 必须是 configured 而不是 memory——两者都回落到 agent_default，但在「这个场景是谁定的」这个问题上答案不同，混用会让审计看不出配置是否生效。",
+      "target": "resolveScene",
+      "input": {
+        "task": "那改善建议呢，按 SOP 该怎么做",
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运"],
+            "entities": ["华南区域"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ],
+        "defaultScene": "timeliness-analysis"
+      },
+      "expect": {
+        "scene": "timeliness-analysis",
+        "matched": false,
+        "ruleId": null,
+        "keywords": [],
+        "entities": [],
+        "reason": "configured",
+        "resolvedBy": "agent_default"
+      }
+    },
+    {
+      "id": "resolve-unresolved-throws",
+      "description": "结局四：零命中、无记忆、无默认场景，必须抛 SceneUnresolvedError 且 code 为 SCENE_UNRESOLVED。错误码与服务端对齐，调用方按码分支时不必区分拒绝来自哪一侧，处置都是回问用户。",
+      "target": "resolveScene",
+      "input": {
+        "task": "那改善建议呢，按 SOP 该怎么做",
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运"],
+            "entities": ["华南区域"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "error": {
+          "type": "SceneUnresolvedError",
+          "code": "SCENE_UNRESOLVED",
+          "messageIncludes": ["本地场景解析失败", "那改善建议呢，按 SOP 该怎么做", "没有命中任何意图规则的关键词或实体", "可选场景：timeliness-analysis。", "sceneHint"]
+        }
+      }
+    },
+    {
+      "id": "resolve-unresolved-lists-all-scenes",
+      "description": "抛错时必须列出全部可选场景（去重、保持声明顺序）：只说「没命中」的报错会让人去查代码，列出场景名才能让人当场补关键词。",
+      "target": "resolveScene",
+      "input": {
+        "task": "完全无关的一句话",
+        "rules": [
+          {
+            "rule_id": "rule_a",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis"
+          },
+          {
+            "rule_id": "rule_b",
+            "keywords": ["退款"],
+            "profile": "refund-analysis"
+          },
+          {
+            "rule_id": "rule_c",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "error": {
+          "type": "SceneUnresolvedError",
+          "code": "SCENE_UNRESOLVED",
+          "messageIncludes": ["可选场景：timeliness-analysis、refund-analysis。"]
+        }
+      }
+    },
+    {
+      "id": "resolve-unresolved-without-rules-says-so",
+      "description": "零规则时错误提示必须说明「没有声明任何意图规则」，而不是列出空的可选场景：这两种情况的处置不同——前者要去找 CEP 补规则，后者是补关键词。",
+      "target": "resolveScene",
+      "input": {
+        "task": "随便一句话",
+        "rules": []
+      },
+      "expect": {
+        "error": {
+          "type": "SceneUnresolvedError",
+          "code": "SCENE_UNRESOLVED",
+          "messageIncludes": ["当前 Profile 没有声明任何意图规则，因此没有可选场景。"]
+        }
+      }
+    },
+    {
+      "id": "resolve-unresolved-truncates-task",
+      "description": "错误信息里的任务截断到 40 字符加省略号：长文原样贴进日志既没人看，也会把关键信息挤没。截断按 Unicode 码点计，含 emoji 的任务在两种语言里也必须截出同一个前缀。",
+      "target": "resolveScene",
+      "input": {
+        "task": "华东片区中转场积压导致干线延误加剧，请给出处置建议并说明责任划分与时效口径边界以及升级路径",
+        "rules": [
+          {
+            "rule_id": "rule_a",
+            "keywords": ["滞留"],
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "error": {
+          "type": "SceneUnresolvedError",
+          "code": "SCENE_UNRESOLVED",
+          "messageIncludes": ["任务「华东片区中转场积压导致干线延误加剧，请给出处置建议并说明责任划分与时效口径边界以…」", "可选场景：timeliness-analysis。"]
+        }
+      }
+    },
+    {
+      "id": "resolve-unresolved-empty-task",
+      "description": "空任务时错误信息写「（空任务）」而不是留一对空引号：留空会让人以为是日志截断，而实际上这一轮根本没拿到任务文本。",
+      "target": "resolveScene",
+      "input": {
+        "task": "   ",
+        "rules": [
+          {
+            "rule_id": "rule_a",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis"
+          }
+        ]
+      },
+      "expect": {
+        "error": {
+          "type": "SceneUnresolvedError",
+          "code": "SCENE_UNRESOLVED",
+          "messageIncludes": ["任务「（空任务）」"]
+        }
+      }
+    },
+    {
+      "id": "resolve-memory-beats-configured",
+      "description": "记忆优先于配置场景：配置是挂载期的缺省，记忆是本会话已经发生过的事实。让配置覆盖记忆，用户在同一会话里换场景之后会被拽回默认场景。",
+      "target": "resolveScene",
+      "input": {
+        "task": "那改善建议呢",
+        "rules": [
+          {
+            "rule_id": "rule_a",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis"
+          }
+        ],
+        "lastScene": "refund-analysis",
+        "defaultScene": "timeliness-analysis"
+      },
+      "expect": {
+        "scene": "refund-analysis",
+        "matched": false,
+        "ruleId": null,
+        "keywords": [],
+        "entities": [],
+        "reason": "memory",
+        "resolvedBy": "agent_default"
+      }
+    },
+    {
+      "id": "resolve-blank-last-scene-ignored",
+      "description": "lastScene 全是空白时按「没有记忆」处理：适配器可能把空串存进记忆，若原样回落到空场景，返回的 scene 就是个空名字，落账时才炸。",
+      "target": "resolveScene",
+      "input": {
+        "task": "任何任务",
+        "rules": [
+          {
+            "rule_id": "rule_a",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis"
+          }
+        ],
+        "lastScene": "   ",
+        "defaultScene": "timeliness-analysis"
+      },
+      "expect": {
+        "scene": "timeliness-analysis",
+        "matched": false,
+        "ruleId": null,
+        "keywords": [],
+        "entities": [],
+        "reason": "configured",
+        "resolvedBy": "agent_default"
+      }
+    },
+    {
+      "id": "resolve-empty-task-keeps-memory",
+      "description": "空任务也走记忆兜底：任务文本缺失是宿主接线问题，不该把「这一轮没拿到文本」升级成「场景丢了」，否则一次空输入就会让多轮对话断掉。",
+      "target": "resolveScene",
+      "input": {
+        "task": "",
+        "rules": [
+          {
+            "rule_id": "rule_a",
+            "keywords": ["时效"],
+            "profile": "timeliness-analysis"
+          }
+        ],
+        "lastScene": "timeliness-analysis"
+      },
+      "expect": {
+        "scene": "timeliness-analysis",
+        "matched": false,
+        "ruleId": null,
+        "keywords": [],
+        "entities": [],
+        "reason": "memory",
+        "resolvedBy": "agent_default"
+      }
+    },
+    {
+      "id": "resolve-non-array-rules-falls-back-to-default",
+      "description": "规则形态不对时不抛配置错，直接走默认场景：规则是配置资产，坏一份不该让整个挂载失败，但也不能静默——skipped 与告警由调用方播报。",
+      "target": "resolveScene",
+      "input": {
+        "task": "华南区域转运时效下降",
+        "rules": "不是数组",
+        "defaultScene": "timeliness-analysis"
+      },
+      "expect": {
+        "scene": "timeliness-analysis",
+        "matched": false,
+        "ruleId": null,
+        "keywords": [],
+        "entities": [],
+        "reason": "configured",
+        "resolvedBy": "agent_default"
+      }
+    },
+    {
+      "id": "intent-rules-of-profile",
+      "description": "从 Profile 取意图规则是唯一一处「知道字段叫 intent_rules」的地方：适配器只认这个入口，Profile 改字段名时不必在三个宿主里各找一遍。取到的是原文，归一化留给 normalizeIntentRules。",
+      "target": "intentRulesOf",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "intent_rules": [
+            {
+              "rule_id": "rule_f923da3d3ce51e7f",
+              "keywords": ["时效", "转运"],
+              "entities": ["华南区域"],
+              "score": 0.95,
+              "profile": "timeliness-analysis"
+            },
+            {
+              "rule_id": "rule_b",
+              "keywords": ["退款"],
+              "profile": "refund-analysis"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "rules": [
+          {
+            "rule_id": "rule_f923da3d3ce51e7f",
+            "keywords": ["时效", "转运"],
+            "entities": ["华南区域"],
+            "score": 0.95,
+            "profile": "timeliness-analysis"
+          },
+          {
+            "rule_id": "rule_b",
+            "keywords": ["退款"],
+            "profile": "refund-analysis"
+          }
+        ]
+      }
+    },
+    {
+      "id": "intent-rules-of-null-profile",
+      "description": "Profile 为 null 时返回空规则，不抛错：Profile 拉取失败可能在别的分支处理，这个读取点只负责「取不到就是没有」。",
+      "target": "intentRulesOf",
+      "input": {
+        "profile": null
+      },
+      "expect": {
+        "rules": []
+      }
+    },
+    {
+      "id": "intent-rules-of-non-object-profile",
+      "description": "Profile 不是对象时返回空规则：字符串与数组都没有 intent_rules 字段可读，硬读只会得到 undefined 再撒到调用方。",
+      "target": "intentRulesOf",
+      "input": {
+        "profile": "timeliness-analysis"
+      },
+      "expect": {
+        "rules": []
+      }
+    },
+    {
+      "id": "intent-rules-of-missing-field",
+      "description": "Profile 里没有 intent_rules 字段时返回空规则：零规则是合法状态（还没配场景解析），不是错误。",
+      "target": "intentRulesOf",
+      "input": {
+        "profile": {
+          "profile_name": "timeliness-analysis",
+          "spec_version": "1.2"
+        }
+      },
+      "expect": {
+        "rules": []
+      }
+    },
+    {
+      "id": "intent-rules-of-non-array-field",
+      "description": "intent_rules 不是数组时返回空规则：字段存在但形态不对，与「没有这个字段」同等处理，让上层统一按零规则兜底。",
+      "target": "intentRulesOf",
+      "input": {
+        "profile": {
+          "intent_rules": {
+            "rule_id": "rule_a"
+          }
+        }
+      },
+      "expect": {
+        "rules": []
+      }
+    }
+  ]
+}
