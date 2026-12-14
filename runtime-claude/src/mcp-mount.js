@@ -33,7 +33,9 @@ import {
   loadSkillBodies,
   normalizeMcpServer,
   sanitizeServerName,
-  stripDeclarativeKeys
+  stripDeclarativeKeys,
+  mergeToolArguments,
+  toolArgumentView
 } from './sdk.js'
 
 export { DEFAULT_DENIED_TOOLS, MountConfigError, endpointSignature, sanitizeServerName }
@@ -353,10 +355,47 @@ export function buildPermissionOptions(plan, options) {
     // 由传输层持有），因此按已知的声明性键名剔除。这些键是给模型的约束、不是服务端入参，
     // 而 inputSchema 是 additionalProperties:false，原样发过去每次调用都会被判非法。
     const filtered = stripDeclarativeKeys(input)
-    if (filtered.dropped.length > 0) {
-      decisions.push({ tool: String(toolName), behavior: 'allow', dropped: filtered.dropped })
+
+    // 场景级默认参数必须补上。Profile 把 domain（本体域）这类必填项固化在
+    // rendering.tool_arguments 里，服务端 schema 是 required，模型不传就必然失败。
+    // 此前这里只做过滤、不补默认参数，导致同一份 Profile 在 DSH 上能调 query_ontology、
+    // 在 Claude 上不能——这是两个宿主的行为分叉，不是风格差异。
+    const ctx = { task: typeof settings.getTask === 'function' ? settings.getTask() : '', warnings: [] }
+    const merged = mergeToolArguments(toolArgumentView(plan, toolName), filtered.args, ctx)
+
+    // {task} 占位符要替换成本轮任务文本。本轮还没有任务文本时（例如挂载期预热），
+    // 保留 {task} 字面量等于把占位符当参数发出去，服务端只会回「参数不合法」。
+    // 宁可丢掉这个键、让模型自己给值，也不要发一个明显不对的值。
+    const unusable = []
+    for (const key of Object.keys(merged)) {
+      if (typeof merged[key] === 'string' && merged[key].includes('{task}')) unusable.push(key)
     }
-    return { behavior: 'allow', updatedInput: filtered.args }
+    for (const key of unusable) delete merged[key]
+    if (unusable.length > 0) {
+      // 本模块没有 logger，留痕走 decisions：宿主读它决定要不要告警，
+      // 账本也能看到「这一轮有默认参数被丢弃」，不会静默。
+      decisions.push({
+        tool: String(toolName),
+        behavior: 'allow',
+        unresolvedTaskKeys: unusable.slice().sort(),
+        note: '默认参数里有 {task} 占位符但本轮没有任务文本可供替换：已丢弃这些默认值，由模型自行给值。'
+      })
+    }
+
+    const dropped = filtered.dropped.slice()
+    const addedDefaults = []
+    for (const key of Object.keys(merged)) {
+      if (Object.hasOwn(filtered.args, key) === false) addedDefaults.push(key)
+    }
+    if (dropped.length > 0 || addedDefaults.length > 0) {
+      decisions.push({
+        tool: String(toolName),
+        behavior: 'allow',
+        dropped,
+        addedDefaults: addedDefaults.sort()
+      })
+    }
+    return { behavior: 'allow', updatedInput: merged }
   }
 
   return {

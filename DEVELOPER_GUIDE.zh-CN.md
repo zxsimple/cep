@@ -26,8 +26,33 @@
 | `make validate` | 14 通过 0 失败 | 实跑 |
 | `make test` | 268 passed | 实跑 |
 | `make runtime-test` | 113 通过（下限 113） | 实跑 |
-| `make claude-test` | 38 通过（下限 38） | 实跑 |
+| `make claude-test` | 41 通过（下限 41） | 实跑 |
+| `make sdk-verify` | 120 条契约用例 + 65 条 IO 测试 | 实跑 |
+| `make sdk-py-verify` | 120 条契约用例 + 102 条 pytest + 四段差分 | 实跑 |
 | 最小骨架 | `examples/minimal-agent/` | 本文第四节与各 Step 都引用它 |
+
+---
+
+## 两条路
+
+第三节那八步仍然是链路最好的说明，而它有两种读法。你要哪一种，决定从哪儿开始。
+
+| 如果你是 | 从这里开始 | 为什么 |
+| --- | --- | --- |
+| 今天就要接一个新宿主 | 先读这一节，再读第三节弄清每一步*是什么意思*，然后照 `sdk/ADAPTER_GUIDE.zh-CN.md` 走那七个调用 | 八步 SDK 都已经实现了，剩下归你的只有 `translate(plan)` |
+| 想把链路看懂，或者要查 SDK 到底做了什么 | 第三节一路读下去，再读它末尾那节「用 SDK 重写这八步」 | `translate` 上面没有一步被藏起来；宿主不对时，你得知道错在哪一半 |
+
+两者的体量差就是要说明的事：
+
+    // 用 SDK——三行，就这三行
+    profile = fetchProfile({ cepBaseUrl, scene, principal, scopes, cacheDir })
+    plan    = buildMountPlan(profile, { pathRoots, nodeExecutable, providerEnv, hostSupportsCli })
+    host    = translate(plan)
+
+    // 不用 SDK——第三节那八步，手工走一遍。
+    // 本仓库第三个适配器是 557 行非注释代码：就是这八步，接进一个宿主。
+
+两条路终点相同：一个拿着 Profile 的宿主，只暴露声明过的工具，把场景恒定的参数补上，并留下账本。因此下面每一步都注明了「这一步在 SDK 里由哪个函数承担」，让两种读法互相印证，而不是互相取代。
 
 ---
 
@@ -225,6 +250,8 @@
 
 **目的**：挂载期拿到一份确定的场景说明，之后整场会话不再回源问上下文。
 
+**SDK 对应**：`fetchProfile`。条件请求、304 复用、磁盘缓存、离线回落全在它里面；你传的是 `cacheDir`、`principal` 和 `scopes`。要注意它**故意不做**什么：它从不本地推导 ETag，只复用随缓存条目一起存下来的 `etag` 响应头——这正是本步警告的那个坑。
+
 **要点**
 
 1. 带上 `X-CEP-Principal` 与 `X-CEP-Scopes`。缺身份是 401，零 scope 是 403——这两类不是「连不上」，不要用缓存顶替。
@@ -280,6 +307,8 @@
 
 **目的**：把 Profile 里「长期不变」的部分拼成一段可以复用前缀缓存的 system prompt。
 
+**SDK 对应**：`buildMountPlan` 一次给出两种提示词形态——`stableSections[]` 与拼好的 `systemPrompt`，其中工具块（含三个口径键）由 `renderToolSection` 渲染。Skill 正文是唯一刻意的例外：计划里只带 `{name, path, providerKey}`，因为读文件会让它不纯；正文由 `loadSkillBodies(plan)` 读回，再由宿主追加进稳定段。
+
 **要点**
 
 1. **稳定段原样拼，不排序、不去重、不补空段。** 确定性是硬要求：同一份 Profile 每次构建必须得到逐字节相同的前缀，宿主侧的提示词缓存才能命中。前缀一抖，缓存全部失效，且「同一问题两次回答依据不同」变得无法复现。
@@ -326,6 +355,8 @@
 ### Step 3 把 channel 翻译成宿主能力
 
 **目的**：Profile 说「怎么接」，你把它变成宿主认识的东西。
+
+**SDK 对应**：`buildMountPlan` 做的是「规划」那一半——按接入端点签名聚合的 `mcpServers`，外加 `skills`、`cliTools`、`deniedTools`、`warnings`——并把 `pathRoots` 作为锚定输入。真正执行一条通道是 `createMcpChannel` / `createCliChannel`（握手、`tools/list`、参数模板、超时、错误包装）。任何库都替不了的，是宿主自己的配置形状：那就是 `translate`，也是唯一属于你的部分。
 
 四种通道，四种落点。先看映射表，再看每条的理由。
 
@@ -387,6 +418,8 @@ http 通道是「只能经 CEP 代理读取」的旧形态，保留它是因为�
 
 **目的**：把「业务 Agent 不该有的能力」从工具集里彻底拿掉。
 
+**SDK 对应**：`buildAllowlist(plan)` 产出 `mcp__server__tool` 形态的名字，`isToolAllowed(plan, name)` 是调用期的闸门。后一个调用编码的正是三个宿主吵过的那条规则：全名与裸名都认，默认拒绝，`deniedTools` 比 `allowedTools` 更硬。
+
 **要点**
 
 **为什么业务 Agent 不该有 Bash**：Claude Code 之流自带 `Bash`／`Read`／`Write`／`Edit`／`Glob`／`Grep`／`WebFetch`／`Task`，能力足以读写本机任意文件、执行任意命令、绕过白名单访问外网、派生不受约束的子代理。一个做只读时效分析的 Runtime 拿到这些，等于把一个分析助手变成一台有 shell 的机器：它可以改配置、读环境变量里的凭据、把数据写到任何地方。**这不是「用不上」，是「不该有」。**
@@ -425,6 +458,8 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
 ### Step 5 合并默认参数与 `{task}` 占位符
 
 **目的**：让工具「声明了就能调」，而不是「声明了但缺参」。
+
+**SDK 对应**：按顺序三个调用——`toolArgumentView(plan, name)`（把已合并的场景常量包成合并函数要的形状）、`mergeToolArguments(...)`（`{task}` 替换，没有任务文本时告警而不是发空串）、`filterArguments(...)`（与 `inputSchema` 取交集，并把被丢掉的键报出来）。
 
 **要点**
 
@@ -484,6 +519,8 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
 
 **目的**：把一轮对话跑完，并正确读出工具返回的证据。
 
+**SDK 对应**：`extractToolResultText(value)`——字符串、块数组、嵌套的 `{content}`／`{output}`／`{text}` 都认，确实没有内容时才返回 `''`。它存在的原因就是三个宿主都写过这个函数，而其中一个把要点 2 里的「长度=0」发出去了。
+
 **要点**
 
 1. **循环的终止条件是宿主的语义，不是你的想象。** Claude SDK 用 `query()` 的异步迭代器 + `maxTurns`；DSH 用 `agent` 生命周期事件；自研最小循环则是一个 while：调模型 → 若返回工具调用则执行并回灌 → 否则结束。三者共同点：**工具结果必须回灌进同一轮**，不能当成新的用户消息重新开一轮。
@@ -523,6 +560,8 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
 
 **目的**：让「离线期间发生过什么」可被审计。
 
+**SDK 对应**：`buildLedgerRecord(...)` 按线上 Manifest 的字段名与微秒级 `ts`（裁决 D6）构造记录，`hash` 排除 `ts` 与自身；`createLedger` / `writeLedgerLine` / `postLedgerBatch` 负责先落盘、按日分目录与幂等批量回传。回传走哪条传输通道，仍然由你决定。
+
 **要点**
 
 1. **顺序必须是「先本地落盘，再批量回传」。** 改造前每轮组装都在 CEP 里发生，账本自然由服务端写。改造后组装发生在运行时本地，如果账本仍然只在服务端，那么「CEP 不可达时继续工作」这条收益就同时丢掉了审计——离线期间的每一次组装都会凭空消失。
@@ -553,6 +592,8 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
 ### Step 8 自检：怎么用证据证明「挂载后不再回源问上下文」
 
 **目的**：把「不逐轮回源」这件设计要求，变成一条能被别人复现的断言。
+
+**SDK 对应**：`checkDecoupled(runtime)` 按固定顺序跑四项检查——`mounted`、`spec_hash_present`、`no_context_refetch_after_mount`、`constraints_localized`——返回 `{decoupled, checks, requestCount}`。它接受三种等价形态的运行时对象，因此你不必为了被检查而改造自己的数据结构。
 
 **要点**
 
@@ -586,6 +627,35 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
     manifest_id=manifest_01M9CVX9FKK9XRR04KD12MZZJG  outcome=degraded
 
 这段输出值得完整读一遍：**缓存保证「起得来、口径版本对、工具清单对」，不保证「取得到数」。** 本仓库三个 Provider 都指向同一个 `mcp-server`，它内部读 CEP 的 fixtures，所以 CEP 全挂时取数必然失败。把这两件事分开写，才不会有人把「离线启动成功」误读成「离线可用」。
+
+### 用 SDK 重写这八步
+
+上面全部内容，压成三行：
+
+    profile = fetchProfile({ cepBaseUrl, scene, principal, scopes, cacheDir })
+    plan    = buildMountPlan(profile, { pathRoots, nodeExecutable, providerEnv, hostSupportsCli })
+    host    = translate(plan)
+
+逐步对照，就是这张表：
+
+| 步骤 | SDK 调用 | 还归你的是什么 |
+| --- | --- | --- |
+| 1 拉 Profile | `fetchProfile` | 缓存目录，以及「403 意味着什么」的判断 |
+| 2 构建 systemPrompt | `buildMountPlan`、`loadSkillBodies` | 提示词位在哪，以及能否分段注册 |
+| 3 翻译 `channel` | `buildMountPlan`、`createMcpChannel` / `createCliChannel` | 宿主的配置形状——也就是 `translate` |
+| 4 工具白名单 | `buildAllowlist`、`isToolAllowed` | 宿主怎么收窄工具集：四层，还是一个 `restrict` |
+| 5 合并参数 | `toolArgumentView`、`mergeToolArguments`、`filterArguments` | 你坐在工具调用路径的哪一环 |
+| 6 执行一轮 | `extractToolResultText` | 循环的终止条件与轮次上限 |
+| 7 账本 | `buildLedgerRecord`、`createLedger` | 回传走哪条传输通道 |
+| 8 自检 | `checkDecoupled` | 没有了——四项检查与它们的顺序本身就是契约 |
+
+**省掉的不是理解，是重复。** 有三件事不会进库，也不该进库：
+
+1. **宿主的形状。** 四层权限还是一层 `restrict`；一整段提示词还是可分段注册；异步迭代器还是轮次上限。没有哪个库能替一个它没见过的宿主回答这些问题，猜错的产物就是最难读的那种失败：「连不上」。
+2. **那些坑，你仍然得认得出来。** 白名单上有的工具照样被拒、声明了的工具照样调不动、结果回来了照样显示 0。这三类现在归 SDK，但你的活是知道它们存在，这样症状才会指向对的那一半，而不是指向模型。
+3. **边界在哪。** 计划是宿主无关的，`translate` 不是。纯函数是硬规矩而不是风格，因为它把「出问题了」变成「计划错了，还是我翻译错了」——一个命令就能回答的问题。
+
+诚实的总结：接宿主从「八步加三个必须知道的坑」变成了「一个必须写的函数，加三个不必再知道、但仍该知道的坑」。跳过第三节照样能接出一个能跑的宿主。代价是分不清宿主 bug 与契约 bug——而那恰好是排障里贵的那一半。
 
 ---
 
@@ -857,7 +927,7 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
 | --- | --- | --- |
 | **真实 Provider 未接** | 演示期三个平台类 Provider 都指向同一个 `mcp-server`，它内部读 CEP 的 fixtures。真实指标平台、本体平台、知识库的接入没有验证 | 本文所有「取数成功」都是 fixtures 级别；链路的形状对，数据的真实性未证 |
 | **凭据需自备** | Claude Runtime 的真实对话需要 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_BASE_URL`；本机没有有效凭据，真实对话停在鉴权／限额这一步 | 本指南**没有**在无凭据环境下跑通真实对话；项目既有记录（09 号文档 §9.7.6、18 号文档；内部文档，不随仓库分发）显示停在 `authentication_failed`／`429`，再往上无证据 |
-| **跨宿主语义一致性只有契约层证据** | 两个 Runtime 证明的是「同一份 Profile 能被两个完全不同的宿主消费」——字段够用、通道能翻译、白名单能落地。它**不**证明「两个宿主给出同样的回答」 | 契约层：两套 Runtime 各 113／38 条用例 + 真内核冒烟；语义层：无证据 |
+| **跨宿主语义一致性只有契约层证据** | 三个 Runtime 证明的是「同一份 Profile 能被三个完全不同的宿主消费」——字段够用、通道能翻译、白名单能落地。它**不**证明「三个宿主给出同样的回答」 | 契约层：三套 Runtime 分别 113／41／71 条用例 + 真内核冒烟；语义层：无证据 |
 | **性能未在大规模下验证** | 单场景、3 工具、单进程的延迟都在 30ms 量级（实测 22～27ms）；多场景切换、几十个工具、高并发下的表现没有测 | 只有单点数字，没有压测 |
 | **身份是请求头自述** | `X-CEP-Principal` 由调用方自己填，MVP 阶段没有做主体认证 | 账本里的 `principal_ref` 可被伪造，「可审计」的范围限于「谁说了自己是谁」 |
 | **Claude 侧有几处已知未实现** | `channel=skill` 只解析不挂载；`channel=cli` 只给描述；账本批量上报发送端未接；每次工具调用都过 `PreToolUse` hook 未实现 | 每条都在 09 号文档 §9.7.6 与 18 号文档（内部文档，不随仓库分发）里如实记录 |

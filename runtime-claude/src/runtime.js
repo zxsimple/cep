@@ -271,6 +271,15 @@ export function createClaudeRuntime(options) {
   let mountState = null
 
   /**
+   * 本轮任务文本，供 canUseTool 替换默认参数里的 {task} 占位符。
+   *
+   * 为什么用一个可变变量而不是参数：权限选项在挂载期建一次（canUseTool 是个闭包），
+   * 而任务文本每轮都变。闭包没法重新绑定参数，只能让它读这个变量。
+   * 挂载期它是空串，此时 {task} 无法替换，canUseTool 会丢弃这些默认值并告警。
+   */
+  let currentTask = ''
+
+  /**
    * 挂载期：取一次 Profile，编出接入计划、权限选项与 system prompt。
    * @returns {Promise<object>} 挂载状态。
    */
@@ -281,7 +290,7 @@ export function createClaudeRuntime(options) {
     const plan = buildMountPlan(fetched.profile, {
       providerEnv: overlay.providerEnv === undefined ? settings.providerEnv : overlay.providerEnv
     })
-    const permission = buildPermissionOptions(plan)
+    const permission = buildPermissionOptions(plan, { getTask: () => currentTask })
     const missing = findMissingAssets(plan)
     const mountCompletedAt = now()
 
@@ -328,6 +337,8 @@ export function createClaudeRuntime(options) {
       )
     }
     const state = mountState
+    // 供 canUseTool 替换 {task}：必须在 query() 之前设好，工具回调才拿得到。
+    currentTask = prompt
 
     const controller = new AbortController()
     if (run.signal !== undefined && run.signal !== null && typeof run.signal.addEventListener === 'function') {

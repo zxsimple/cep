@@ -7,7 +7,7 @@
 
 In one sentence: CEP turns the chain *context definition → scene resolution → capability supply → assembly → injection → audit trail* into declarative configuration plus a runtime service, so an Agent gets the right tools with the right metric definitions — and every step stays traceable.
 
-**The MVP is complete (W1 through W6 all delivered).** The final acceptance conclusion, the item-by-item verdict on the four success criteria, the outstanding list and the next steps are in doc 13, Six-Week Delivery Review and Final Acceptance Record: all four criteria **pass**, but the scope of "pass" is bounded by three limits — a desensitized snapshot, identity self-declared in a request header, and a single Runtime (see §3.9).
+**The MVP is complete (W1 through W6 all delivered).** The final acceptance conclusion, the item-by-item verdict on the four success criteria, the outstanding list and the next steps are in doc 13, Six-Week Delivery Review and Final Acceptance Record: all four criteria **pass**, but the scope of "pass" is bounded by three limits — a desensitized snapshot, identity self-declared in a request header, and a single Runtime (see §3.10).
 
 Delivered so far (configuration system, Spec validation, scene resolution, semantic routing, context assembly, Provider fetch, Manifest ledger, HTTP API, TypeScript client, CEP reference Agent Runtime, baseline eval runner and real-kernel smoke test), with a runtime shape of zero database and zero middleware: configuration as code (YAML/JSON), and runtime artifacts are an immutable ledger.
 
@@ -28,6 +28,10 @@ The `runtime/` added in W5 is an **independent CEP reference Agent Runtime** (bu
 | client/ | TypeScript client: six CepClient methods, three error layers, contract-generated types, zero build dependency | Delivered in W4 |
 | runtime/ | CEP reference Agent Runtime: `@cep/cep-runtime` bundle (patch over `@deepseek-ai/dsh-base`), the `cep-context` plugin at three injection points, Profile client and local scene resolver, direct Provider client, local ledger, isolated-profile installer, SDK JSON-RPC protocol service | Delivered in W5; after the Profile push-down refactor it fetches the Profile once at mount and makes zero callbacks at runtime |
 | runtime-claude/ | Second Agent Runtime: `@cep/cep-runtime-claude`, built on the Claude Agent SDK (measured 0.3.337). It consumes the **same** Profile contract, translating `channel_config` into the SDK's `options.mcpServers`, and ships its own CLI subprocess so no separate `claude` CLI is needed. It deliberately does not import `runtime/`: one failing install must not take the other down | Delivered; **real conversation not proven** (no Anthropic credentials on this machine, `make claude-demo` stops at the environment boundary), assembly path verified |
+| sdk/ | The contract layer: `spec/` holds the language-neutral contract (the MountPlan schema, 120 executable cases in 10 groups, the seven rulings D1–D7, `API.md`, the refactor plan, the decomposition analysis); `README.md` and `ADAPTER_GUIDE.md` are how an adapter consumes it | Delivered; the two implementations below and the three hosts are built on it |
+| sdk-ts/ | TypeScript implementation of the contract: the seven core functions, the three adapter helpers, the MCP/CLI channel executors, canonical JSON and digest. Plain ESM, zero runtime dependencies, no build step | Delivered; 120 contract cases + 65 IO tests |
+| sdk-py/ | Python implementation of the same contract, snake_case surface, depends on `pyyaml` only. It exists to be the second opinion, not a port kept in sync by hand | Delivered; 120 contract cases + 102 pytest + the differential test |
+| runtime-agentscope/ | Third Runtime, on AgentScope 2.0.13. It is the real test of whether the intermediate representation is host-neutral: a Python host, its own tool-naming contract, its own permission model | Delivered; 71 pytest, an 11-step assertion demo; **no real-model conversation** (the demo drives an 85-line scripted `ChatModelBase` double) |
 | cli/ | Capability channel one: `@cep/cepctl` command line, pure ESM with zero dependencies; six subcommands `health`/`resolve`/`invoke`/`manifest`/`manifests`/`demo` turn the chain described in doc 08 into a scriptable entry point (exit codes 0/2/3/4 mean success/usage error/business error/unreachable) | Delivered |
 | mcp-server/ | Capability channel two: `@cep/cep-mcp-server`, a JSON-RPC 2.0 over stdio MCP server that exposes the three capability classes as three read-only tools `query_metric`/`query_ontology`/`search_kb` (stdout carries protocol frames only, all logs go to stderr; the process does not exit when CEP is unreachable) | Delivered |
 | skills/ | Capability channel three: `skills/cep-timeliness-analysis/SKILL.md`, which freezes the "South China region transshipment timeliness decline" scene into a reusable skill, prescribing how to fetch context, call tools and structure output (evidence/hypothesis/limitations kept apart; taint is evidence only) | Delivered |
@@ -80,29 +84,29 @@ Internal structure of runtime/ (delivered in W5, an independent runtime):
 | --- | --- |
 | runtime/package.json | The `@cep/cep-runtime` private package: `dsh.bundle.patch` points at `cordis.patch.yml`, export entry `src/index.js` |
 | runtime/cordis.patch.yml | Bundle patch: on top of `@deepseek-ai/dsh-base`, changes the persona, disables the title LLM, disables HMR, and inserts the three lines `sdk-app-startup`/`sdk-jsonrpc-server`/`cep-context`; all six config fields are overridable by `CEP_*` environment variables |
-| runtime/src/index.js (1395 lines) | The `cep-context` plugin: fetches the Profile once at mount; stable sections (`systemPrompt.section`) come from `Profile.stable_sections`; the tool set (global `tools.register` plus `restrict({ allow })` in `agent/created`) comes from `Profile.tools`; Skill bodies are injected from Providers whose `channel=skill` in `Profile.providers[]`; the turn section (`agent/pre-step` with `prepend: true`) is rendered purely locally; warn logs go to two channels, info only to the logger |
-| runtime/src/channels/mcp.js (1186 lines) | MCP channel: a minimal MCP client with no dependencies. The stdio transport writes one NDJSON frame per line; it implements only the methods the client actually uses (`initialize`/`notifications/initialized`/`tools/list`/`tools/call`/`ping`); connections are reused in a module-level registry keyed by "server description" with reference counting, and a crashed child process self-heals by restarting; non-JSON lines on stdout are recorded as diagnostics but do not kill the connection |
-| runtime/src/channels/cli.js (477 lines) | CLI channel: treats a Provider's access capability as an external command. It only assembles arguments and executes **declared** commands, so the model can influence nothing but the argument values substituted into placeholders; stdout must be JSON, and on parse failure the raw text goes into the error message |
-| runtime/src/channels/skill.js (332 lines) | Skill channel: guidance only, no data fetching. `inject()` reads the SKILL.md body once at mount and hands it to the host for stable-section injection; `invoke()` always throws `SkillNotInvocableError` and points out that this capability should go through another channel of the same Provider |
-| runtime/src/profile-client.js (600 lines) | Profile client: `GET /v1/profiles/{scene}` with ETag/304 conditional fetch, in-memory plus on-disk two-layer cache (`<CEP_HOME>/profiles`), and `assertProfile` validates the artifact strictly by `schema_version`; if CEP is unreachable but a local cache exists, it starts with a warning |
-| runtime/src/scene-resolver.js (330 lines) | Local scene resolution: deterministic substring matching against `Profile.intent_rules` (keywords plus entities); on zero hits it reuses the last successful scene, and only when there is no history either does it fall back to the configured scene; every resolution records `rule_id`/`keywords`/`entities` |
-| runtime/src/capability.js (314 lines) | Capability credential client: exchanges a ticket via `POST /v1/capability-tokens`, renews before expiry, keeps the ticket cached in memory |
-| runtime/src/provider-client.js (586 lines) | Fetch dispatch: routes by the `channel` in `Profile` — `mcp`/`cli` connect directly to the Provider and **carry no CEP credential**, `skill` fetches nothing, only `http` issues `POST /v1/providers/{id}/read` (with a Bearer credential, a debug channel); when `cepToolProxy=true` it falls back to `/v1/tools/invoke` |
-| runtime/src/manifest-ledger.js (599 lines) | Local ledger: writes `<CEP_HOME>/manifests/YYYY-MM-DD/<manifest_id>.jsonl` first, then batch-uploads via `POST /v1/manifests/batch`; fields match the server schema one by one, idempotent by `manifest_id` |
-| runtime/src/cep-client.js (591 lines) | CEP client for the compatible path: `createCepClient`, `CepApiError` (CEP reached a conclusion, so it must be raised), `CepUnavailableError` (no answer was obtained, which is a degradation signal), and a mapping from 12 business codes to 10 handling actions |
-| runtime/scripts/install.mjs (369 lines) | Installer: generates the isolated profile, runs `pnpm install`, writes `run.sh`, then automatically asserts via `--dump-config` that the `cep-context` and `sdk-jsonrpc-server` lines are assembled |
-| runtime/scripts/smoke.mjs (388 lines) | Real-kernel smoke (W6): really starts the profile, really sends `initialize` and asserts `serverInfo.name=deepseek-harness-sdk-runtime`, then sends `shutdown`; `DSH_HOME` is pinned to the isolated home by the Makefile |
-| runtime/scripts/verify-decoupled.mjs | Decoupling acceptance: starts a temporary service itself and, **using the server access log as evidence**, asserts in five segments "1 callback at mount, 0 callbacks during conversation, fetch goes direct, offline start from cache"; exit code 0 means all passed |
-| runtime/test/profile-client.test.mjs (341 lines) | Profile client: ETag/304, cache written to disk and read back, rejection on `schema_version` mismatch, the offline path when CEP is unreachable |
-| runtime/test/scene-resolver.test.mjs (205 lines / 10 cases) | Local resolution: keywords, entities, zero hits falling back to the last one, switching when another scene matches, empty task not throwing, ties broken by declaration order |
-| runtime/test/provider-client.test.mjs (398 lines) | Fetch dispatch: direct and proxied modes, credential renewal, scope and scene-source validation, error routing |
-| runtime/test/channels.test.mjs (1123 lines) | The three channel modules: MCP frame parsing and protocol methods, connection reuse and crash self-healing, CLI placeholders and non-JSON stdout, Skill injection and non-invocability, rejection paths for illegal `channel_config` |
-| runtime/test/manifest-ledger.test.mjs (425 lines) | Local ledger: fields matching the server schema, on-disk path, batch upload, idempotency and retry |
-| runtime/test/offline-profile.test.mjs (681 lines) | Offline start: mounting from a cached Profile when CEP is unreachable, the warning text, the placeholder section when there is no cache |
-| runtime/test/turn-profile-memory.test.mjs (534 lines) | Multi-turn conversation: a third turn with zero hits still injecting by the first turn's scene, the ledger `profile` field switching with the scene |
-| runtime/test/cep-context.test.mjs (714 lines) | A `node:http` stub CEP plus a hand-written ctx stub; the stub rejects illegal input using the same strict validation as the real DSH source (output required, JSON Schema subset, restrict accepting global names only); includes a three-turn follow-up conversation case |
-| runtime/test/cep-client.test.mjs (473 lines / 20 cases) | Fake fetch: headers, URL assembly, error mapping, the 12-code table |
-| runtime/test/spec-switch.test.mjs (807 lines / 4 cases) | Two scenes mounted once each: `timeliness-analysis` registers `query_metric`/`query_ontology`/`search_kb`, `complaint-analysis` keeps only `query_metric`/`search_kb`, and the difference is exactly `query_ontology` |
+| runtime/src/index.js（1281 lines） | The `cep-context` plugin, and after the SDK refactor only host wiring: ① register stable sections from `MountPlan.stableSections` plus the Skill bodies; ② register tools globally and apply `restrict({ allow })` from `MountPlan.allowedTools` in `agent/created`; ③ inject the turn section in `agent/pre-step` with `prepend: true`, rendered locally with zero callbacks; ④ config normalization, the two log channels, the message factory and the shutdown disposer. The criterion for what stays is one question: would this code still be true on the Claude host? |
+| runtime/src/sdk.js（60 lines） | The SDK entry point: the single place the adapter imports host-independent capability from, so that a change of SDK version touches one file. It re-exports the seven core functions, the three adapter helpers, the channel executors and the error types |
+| runtime/src/roots.js（72 lines） | Host path and environment facts: the only file allowed to know where the repository is. Paths are derived from this file's own location (the whole directory gets moved between dev machine, CI and containers), and the subprocess environment is reduced to `PATH` and `HOME` (ruling D3 — a missing minimum, not a smaller convenience) |
+| runtime/src/ledger.js（178 lines） | Local ledger wiring: field set, digest, per-day directory, idempotent retry and the final flush all live in the SDK's `createLedger`; what stays is which transport carries the upload (`cep-client.js`) and how `manifest_id` is generated, because that identifier must also reach the turn segment rendered before the record exists |
+| runtime/src/profile.js（491 lines） | Profile facade: network, ETag, 304, disk cache and the offline fallback are the SDK's `fetchProfile`; what stays is this runtime's shape requirements (missing fields refuse to start), its warning wording, the three-state freshness judgement (`stalenessOf`), and the conversion of SDK errors into local classes — done by shape, not by prototype chain, because a 403 classified as a network blip would be silently degraded instead of blocking |
+| runtime/src/provider.js（275 lines） | Provider read entry: `mcp` and `cli` are executed by the SDK's channel executors and `skill` by `loadSkillBodies`, so the only path left here is the legacy "read through the CEP proxy", which needs this runtime's capability token and transport. The three explicit refusal branches keep "wrong channel" from being misread as "channel broken" |
+| runtime/src/scene-resolver.js（298 lines） | Local scene resolution: deterministic substring matching against `Profile.intent_rules` (keywords plus entities); on zero hits it reuses the last successful scene, and only when there is no history either does it fall back to the configured scene; every resolution records `rule_id`/`keywords`/`entities`. **This is the one place an adapter still reads a Profile field name directly** (recorded in DECISIONS.md with the reason it cannot move yet) |
+| runtime/src/capability.js（278 lines） | Capability credential client: exchanges a ticket via `POST /v1/capability-tokens`, renews before expiry, keeps the ticket cached in memory |
+| runtime/src/cep-client.js（501 lines） | CEP client for the compatible path: `createCepClient`, `CepApiError` (CEP reached a conclusion, so it must be raised), `CepUnavailableError` (no answer was obtained, which is a degradation signal), and a mapping from 12 business codes to 10 handling actions |
+| runtime/scripts/install.mjs（369 lines） | Installer: generates the isolated profile, runs `pnpm install`, writes `run.sh`, then automatically asserts via `--dump-config` that the `cep-context` and `sdk-jsonrpc-server` lines are assembled |
+| runtime/scripts/smoke.mjs（388 lines） | Real-kernel smoke (W6): really starts the profile, really sends `initialize` and asserts `serverInfo.name=deepseek-harness-sdk-runtime`, then sends `shutdown`; `DSH_HOME` is pinned to the isolated home by the Makefile |
+| runtime/scripts/verify-decoupled.mjs（526 lines） | Decoupling acceptance: starts a temporary service itself and, **using the server access log as evidence**, asserts in five segments "1 callback at mount, 0 callbacks during conversation, fetch goes direct, offline start from cache"; exit code 0 means all passed |
+| runtime/test/profile-client.test.mjs（345 lines） | Profile client: ETag/304, cache written to disk and read back, rejection on `schema_version` mismatch, the offline path when CEP is unreachable |
+| runtime/test/scene-resolver.test.mjs（205 lines / 10 cases） | Local resolution: keywords, entities, zero hits falling back to the last one, switching when another scene matches, empty task not throwing, ties broken by declaration order |
+| runtime/test/provider-client.test.mjs（400 lines） | Fetch dispatch: direct and proxied modes, credential renewal, scope and scene-source validation, error routing |
+| runtime/test/channels.test.mjs（373 lines） | The host half of the channel suite after the split: after `apply`, an `mcp` tool is really registered and really pulls a subprocess and a fragment; an `skill` body really reaches the stable section without producing a callable tool; an undeclared channel really falls back to `providers/{id}/read`; an unrecognized channel is skipped with a warning while the other tools still work; calling `skill` as a data channel is refused explicitly |
+| runtime/test/channels-sdk.test.mjs（682 lines） | The SDK half of the same split, asserting against `sdk-ts` directly: handshake, `tools/list`, connection reuse, crash restart, argument templates, timeout killing the process, error wrapping. Two zero-dependency doubles keep it off the network; case numbers were carried over from before the split so old references still work |
+| runtime/test/manifest-ledger.test.mjs（456 lines） | Local ledger: fields matching the server schema, on-disk path, batch upload, idempotency and retry |
+| runtime/test/offline-profile.test.mjs（685 lines） | Offline start: mounting from a cached Profile when CEP is unreachable, the warning text, the placeholder section when there is no cache |
+| runtime/test/turn-profile-memory.test.mjs（534 lines） | Multi-turn conversation: a third turn with zero hits still injecting by the first turn's scene, the ledger `profile` field switching with the scene |
+| runtime/test/cep-context.test.mjs（714 lines） | A `node:http` stub CEP plus a hand-written ctx stub; the stub rejects illegal input using the same strict validation as the real DSH source (output required, JSON Schema subset, restrict accepting global names only); includes a three-turn follow-up conversation case |
+| runtime/test/cep-client.test.mjs（473 lines / 20 cases） | Fake fetch: headers, URL assembly, error mapping, the 12-code table |
+| runtime/test/spec-switch.test.mjs（807 lines / 4 cases） | Two scenes mounted once each: `timeliness-analysis` registers `query_metric`/`query_ontology`/`search_kb`, `complaint-analysis` keeps only `query_metric`/`search_kb`, and the difference is exactly `query_ontology` |
 
 cli/, mcp-server/ and skills/ correspond to the three capability channels of doc 08, covering three classes of users:
 
@@ -146,7 +150,7 @@ Validate every Spec and asset under the config directories; invalid items fail i
 make validate
 ```
 
-Run the test suite (currently **266** cases: profile 34, core 32, spec_models 25, provider_declaration 23, cli 20, manifest 19, api 19, provider 18, registry 17, spec_measures 13, router 12, pipeline 10, resolver 9, eval 8, builder 7, 266 in total, including 3 byte-for-byte snapshot regressions):
+Run the test suite (currently **268** cases: profile 36, core 32, spec_models 25, provider_declaration 23, cli 20, manifest 19, api 19, provider 18, registry 17, spec_measures 13, router 12, pipeline 10, resolver 9, eval 8, builder 7, 268 in total, including 3 byte-for-byte snapshot regressions):
 
 ```bash
 make test
@@ -221,7 +225,7 @@ make runtime-install   # install the isolated Runtime: generate the profile unde
 make runtime-dump      # print the assembly tree of the cep-runtime profile (--dump-config)
 make runtime-check     # verify the assembly tree contains cep-context and sdk-jsonrpc-server (exit 1 if missing)
 make runtime-smoke     # real-kernel smoke: really launch the profile through an initialize and shutdown handshake (exit 1 on failure)
-make runtime-test      # run Runtime tests (node --test, 110 cases, with the case-count guard)
+make runtime-test      # run Runtime tests (node --test, 113 cases, with the case-count guard)
 make runtime-verify    # run runtime-check, runtime-smoke, runtime-test in that order
 ```
 
@@ -456,7 +460,7 @@ While CEP is running, the real injection can be read straight out of the same pr
 [CEP 回合上下文] manifest_id：manifest_01M97WNEM99CMZBHZ0Z2D78PWZ 本轮可用业务工具（业务知识必须按需调用取回，本轮未预取任何片段）
 ```
 
-**Known gaps in W5** (details in review report 14, status rechecked in W6): the problem of `failOpen` also degrading `CepApiError` **was closed in W5** (it is raised outright when `allowContinue !== true`); "tests only reach the stub layer" **was solved in W6** (`make runtime-smoke` really starts the profile and really sends `initialize`); `ctx.tools.guard()` is not implemented (unresolved, waiting for CEP to gain write tools); the 12 error codes exist in three copies — server, client, Runtime — and must be synced by hand (unresolved, see §3.9 and section five R8 of the final acceptance report).
+**Known gaps in W5** (details in review report 14, status rechecked in W6): the problem of `failOpen` also degrading `CepApiError` **was closed in W5** (it is raised outright when `allowContinue !== true`); "tests only reach the stub layer" **was solved in W6** (`make runtime-smoke` really starts the profile and really sends `initialize`); `ctx.tools.guard()` is not implemented (unresolved, waiting for CEP to gain write tools); the 12 error codes exist in three copies — server, client, Runtime — and must be synced by hand (unresolved, see §3.10 and section five R8 of the final acceptance report).
 
 **Decoupling acceptance**: whether the runtime really makes zero callbacks after the refactor cannot rest on the runtime's own account — it must rest on the server access log. The repository has a dedicated script for this (it starts a temporary service, shuts it down when done, and exit code 0 means everything passed):
 
@@ -535,15 +539,80 @@ How the four channels are implemented in the runtime: `runtime/src/channels/mcp.
 
 For the design definition see doc 11, Architecture Design V3.2 §3.6; for landed numbers and unimplemented items see doc 09 project plan §9.7; for the worked case see doc 18.
 
-### 3.9 The boundaries of this MVP
+### 3.9 The SDK layer: one contract, two implementations, three hosts
+
+The first two rounds handed a runtime a Profile. The third round answers a question the first two could not: **what inside a runtime is host-independent, and who owns it?**
+
+With three hosts the duplication became measurable, and so did the drift. Each adapter had written the same three pieces of logic, and each had got a different one wrong:
+
+| Concern | How each host had written it for itself | How it failed |
+| --- | --- | --- |
+| The allowlist gate | One compared full names; AgentScope's `get_tool` wants the bare name while `list_tools` returns `mcp__server__tool` | A bare name misses, so a tool that is on the allowlist gets refused — or a full name belonging to *another* server matches by bare name and the call goes to the wrong Provider |
+| Scene-constant arguments | Each host had to turn `MountPlan.toolArguments` into the shape its own merge expected, and one got the shape wrong | A default that silently does not apply leaves the tool declared, callable, and rejected as "invalid arguments" — which reads as "the model cannot use tools" |
+| Reading a tool result | `content` is a block array on all three hosts; one measured `content.length` as if it were a string | `长度=0` while the evidence sits inside the array: a display bug disguised as a functional failure |
+
+That list is why the SDK exists, and it is also the honest measure of what it buys: **the lines it removes are few (DSH −3, Claude −17, AgentScope −35); the divergences it removes are the three classes above.** A fourth host no longer gets a fourth chance to get them wrong.
+
+What the layer is, measured:
+
+| Module | What it is | Size |
+| --- | --- | --- |
+| `sdk/spec/` | The language-neutral contract: the MountPlan schema, 120 executable cases in 10 groups, the seven rulings D1–D7 in `DECISIONS.md`, `API.md`, the refactor plan, the decomposition analysis | 4 documents + 1 schema + 10 case files |
+| `sdk-ts/` | The TypeScript implementation: the seven core functions, the three adapter helpers, the MCP/CLI channel executors, canonical JSON and digest. Plain ESM, zero runtime dependencies, no build step | 4,615 lines in 14 files |
+| `sdk-py/` | The same contract in Python, snake_case surface, depends on `pyyaml` only | 4,965 lines in 15 files |
+
+**The intermediate representation.** `buildMountPlan` is a pure function from a Profile to a `MountPlan` of 13 fields: `systemPrompt` and `stableSections`, `mcpServers` aggregated by access endpoint, `allowedTools`, `skills`, `cliTools`, `toolArguments`, `deniedTools`, `warnings`, `debugEndpoint`. No field is a host API; `translate(plan)` is the only host-specific step, and writing it is the whole job of an adapter.
+
+Two properties are what make it worth having:
+
+1. **Purity is a hard constraint, not a style.** No clock, no filesystem, no network, no randomness. That is why all 120 cases can assert on the plan's output alone, and why a failing case tells you *where* the fault is: if the plan is right, the case is green and the fault is in your `translate`.
+2. **The plan carries both prompt shapes** (ruling D7): `stableSections[]` for hosts that register sections separately and want prefix caching (DSH), `systemPrompt` for hosts that take one string (Claude, AgentScope). Both are rendered from the same data by one code path, so they cannot drift apart.
+
+**How two languages are held equivalent.** Not by "both sides pass the same cases" — that is necessary, not sufficient, because both sides can be wrong in the same way. The hard evidence is the differential test: the same inputs go into both implementations, each emits canonical JSON, and the two byte streams are compared.
+
+| Segment | Input | Size | Result |
+| --- | --- | --- | --- |
+| A | Boundary corpus: every number and character edge in `API.md` §1.2.1 | 42 cases | identical |
+| B | Random nested JSON, seed 20261214, depth ≤ 5, 47 keys outside the BMP, 129 special numbers | 240 groups | identical |
+| C | The real Profile from `127.0.0.1:8010`, five option sets | 5 groups | identical |
+| D | Adapter-helper inputs (allowlist gate 201, argument view 201, result text 66) | 468 cases | identical |
+
+Four divergences only this test can find, all invisible in business data and all now locked by cases rather than left to review: JavaScript prints `1e-7` where Python prints `1e-07`; `100` versus `100.0`; key ordering by UTF-16 code unit versus code point, which is exactly inverted outside the BMP; non-ASCII escaped or not. A fifth, quieter one: integers above 2^53 must be treated as floats, because `JSON.parse` has already lost the precision before any code sees them.
+
+**What a fourth host costs.** Measured against the third adapter (AgentScope, 557 non-comment lines), a fourth host is estimated at 450–600 lines:
+
+| Part | Non-comment lines | Shareable? |
+| --- | --- | --- |
+| MCP configuration translation | 126 | no — every host has a different config shape |
+| Orchestration (mount / agent / invoke / record / self-check) | 139 | no |
+| Profile fetch and mount | 60 | no |
+| Ledger | 53 | no |
+| Argument middleware | 47 | no |
+| Result text and evidence extraction | 30 | no |
+| Paths, facade, errors | 102 | no |
+
+Verification, each command run on this working tree:
+
+| Command | Covers | Measured |
+| --- | --- | --- |
+| `make sdk-verify` | 120 contract cases + Node IO tests | 120 passed / 65 passed |
+| `make sdk-py-verify` | 120 contract cases + Python IO tests + the differential test | 120 passed / 102 passed / four segments identical |
+| `make sdk-diff` | The differential test alone | 42 / 240 / 5 / 468, byte-identical |
+| `make agentscope-test` | The third host | 71 passed |
+
+> The one place an adapter still reads a Profile field name directly is the DSH scene resolver (`profile.intent_rules`); it is recorded in `DECISIONS.md` as a deliberate order of work, not a settled boundary. Everything else a host needs from a Profile now comes through the plan.
+
+Where the detail lives: [sdk/README.md](sdk/README.md) for the contract and its numbers, [sdk/ADAPTER_GUIDE.md](sdk/ADAPTER_GUIDE.md) for the seven steps of wiring a host, and [sdk/spec/DECISIONS.md](sdk/spec/DECISIONS.md) for D1–D7, each with both implementations' behaviour and the evidence behind the ruling.
+
+### 3.10 The boundaries of this MVP
 
 **First, it uses desensitized snapshots, not real data.** The three Providers `metric`/`ontology`/`rag` read the desensitized snapshots under `config/fixtures/` with zero network calls; so "the metric definition is pinned to v2.3" and "evidence carries its own `source_uri`" prove that the contract and the chain are correct, not that upstream data is available — the moment a real interface changes a field, everything has to be re-verified.
 
 **Second, identity is self-declared in a request header, not a real IAM.** `X-CEP-Principal` only checks "present and non-empty" — no signature, no expiry. `PERMISSION_DENIED` is reachable only in the single case of "not one capability-domain scope", and none of row-level ACL denial, credential expiry or cross-tenant escalation under a real IAM is covered.
 
-**Third, there are two Runtimes, but only one has run real inference.** The reference Runtime is built on the DSH kernel (0.2.3-alpha.2); the second Runtime (`runtime-claude/`) is built on Claude Agent SDK 0.3.337, and what it proves is that "the same Profile contract can be held by a third-party host whose defaults are the complete opposite, and that host can still enforce the allowlist" — the process starts, `system/init` is available, the MCP server is reported as `connected`, and the tools are loaded.
+**Third, there are three Runtimes, but only one has run real inference.** The reference Runtime is built on the DSH kernel (0.2.3-alpha.2); the second Runtime (`runtime-claude/`) is built on Claude Agent SDK 0.3.337, and what it proves is that "the same Profile contract can be held by a third-party host whose defaults are the complete opposite, and that host can still enforce the allowlist" — the process starts, `system/init` is available, the MCP server is reported as `connected`, and the tools are loaded. The third (`runtime-agentscope/`, AgentScope 2.0.13) is a Python host with its own tool-naming convention and permission model; what it proves is that the plan translates across the language boundary, not that a model behaves, because its demo drives an 85-line scripted model.
 
-But **a real conversation has not been proven**: there are no valid Anthropic credentials on this machine, and `make claude-demo` stops at stage 4 with `Not logged in · Please run /login` (`authentication_failed`); the Make target recognizes the environment boundary and exits with `0`. So a conclusion such as "end-to-end semantic agreement across hosts" still has no evidence — all that can be said is "the contract is held by two hosts", and what could not be said before still cannot be said. Re-run it after supplying `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` to verify; this repository contains no credentials.
+But **a real conversation has not been proven**: there are no valid Anthropic credentials on this machine, and `make claude-demo` stops at stage 4 with `Not logged in · Please run /login` (`authentication_failed`); the Make target recognizes the environment boundary and exits with `0`. So a conclusion such as "end-to-end semantic agreement across hosts" still has no evidence — all that can be said is "the contract is held by three hosts", and what could not be said before still cannot be said. Re-run it after supplying `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` to verify; this repository contains no credentials.
 
 > Conclusion: this is an MVP that **proves the concept**, not a production-ready platform. For the full two lists of "what is proven/what is not" and the 18 outstanding items, see doc 13, Six-Week Delivery Review and Final Acceptance Record, chapter four.
 

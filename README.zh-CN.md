@@ -51,13 +51,30 @@ make cepctl CEPCTL_ARGS="demo"
 
 ## 想自己接一个 Agent
 
+两条路，同一份契约。按你要做的事选一条。
+
+**路一：用 SDK 接一个新宿主。** 挂载是三行伪代码，`translate` 上面已经写好了：
+
+```text
+profile = fetchProfile({ cepBaseUrl, scene, principal, scopes, cacheDir })
+plan    = buildMountPlan(profile, { pathRoots, nodeExecutable, providerEnv, hostSupportsCli })
+host    = translate(plan)   // mcpServers → 宿主的 MCP 配置；allowedTools → 宿主的白名单；
+                            // systemPrompt → 宿主的提示词位；toolArguments → 调用期合并
+```
+
+七步，一步对应一个 SDK 函数，见 [sdk/ADAPTER_GUIDE.zh-CN.md](sdk/ADAPTER_GUIDE.zh-CN.md)。本仓库的三个宿主就是三份能跑的 `translate` 实现，非注释行分别是 557 到 2218 行；接第四个宿主按第三个推出约 450 到 600 行。
+
+**路二：先把链路看懂。** [DEVELOPER_GUIDE.zh-CN.md](DEVELOPER_GUIDE.zh-CN.md) 用八步把这件活手工走一遍——拉 Profile → 拼 systemPrompt → 翻译 `channel` → 下白名单 → 合并参数 → 跑一轮 → 写账本 → 自检。上面没有一步被藏起来，读一遍的价值就在这里。
+
+想直接要一个能跑的骨架而不是一份指南，`examples/minimal-agent/` 就是路二的五步版本：
+
 ```bash
 cd examples/minimal-agent && node agent.mjs
 ```
 
-零依赖单文件，五步走完：拉 Profile → 组 systemPrompt → 起 MCP 子进程 → 调工具拿带 `source_uri` 的证据 → 写本地账本。它**不接 LLM**——证明的是链路通了，不是模型答得好。
+零依赖单文件：拉 Profile → 组 systemPrompt → 起 MCP 子进程 → 调工具拿带 `source_uri` 的证据 → 写本地账本。它**不接 LLM**——证明的是链路通了，不是模型答得好。
 
-完整方法论见 [DEVELOPER_GUIDE.zh-CN.md](DEVELOPER_GUIDE.zh-CN.md)；架构与模块职责见 [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)。
+架构与模块职责见 [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)。
 
 ## 验收
 
@@ -70,10 +87,14 @@ make cli-test        # CLI 通道        13 通过
 make mcp-test        # MCP 通道        16 通过
 make client-verify   # TS 客户端       31 通过（含 tsc 与漂移检查）
 make runtime-test    # DSH Runtime     113 通过
-make claude-test     # Claude Runtime   38 通过
+make claude-test     # Claude Runtime   41 通过
+make agentscope-test # AgentScope 宿主  71 通过
+make sdk-verify      # SDK（TypeScript） 120 条契约用例 + 65 条 IO 测试
+make sdk-py-verify   # SDK（Python）     120 条契约用例 + 102 条 pytest + 差分
+make sdk-diff        # 跨语言差分        42 + 240 + 5 + 468 组输入，逐字节相同
 ```
 
-`make runtime-check`（装配断言）与 `make runtime-smoke`（真内核握手）需要本机安装 DSH 桌面应用，CI 中跳过。
+`make runtime-check`（装配断言）与 `make runtime-smoke`（真内核握手）需要本机安装 DSH 桌面应用，CI 中跳过。`make sdk-diff` 是「两个 SDK 实现等价」唯一的硬证据——两侧都跑通同一批 120 条用例不算数。
 
 ## 技术栈
 
@@ -81,7 +102,8 @@ make claude-test     # Claude Runtime   38 通过
 | --- | --- |
 | 服务端 | Python 3.12 · FastAPI 0.165 · pydantic 2.14 |
 | 客户端 | TypeScript 5.9（零运行时依赖，类型由 OpenAPI 生成） |
-| 运行时 | DSH 0.2.3-alpha.2 · Claude Agent SDK 0.3.337 |
+| SDK | **一份契约、两个实现**：TypeScript（零运行时依赖、无构建步骤）与 Python（只依赖 `pyyaml`），由 120 条可执行用例加跨语言差分测试钉住 |
+| 运行时 | DSH 0.2.3-alpha.2 · Claude Agent SDK 0.3.337 · AgentScope 2.0.13 |
 | 通道 | cepctl CLI · MCP 服务端（零依赖） · DSH Skill |
 | 存储 | **零数据库、零中间件**：配置即代码（YAML/JSON），账本是追加式 JSONL |
 
@@ -91,8 +113,12 @@ make claude-test     # Claude Runtime   38 通过
 | --- | --- |
 | [service/](service/) | Python 服务端：Spec 校验、场景解析、语义路由、上下文组装、Provider、Manifest 账本、Profile 编译器、HTTP API |
 | [client/](client/) | TypeScript 客户端，契约由 OpenAPI 生成 |
+| [sdk/](sdk/) | 契约与它的指南：`spec/` 放语言无关的 schema、120 条用例、7 条裁决与 API 文档；`README.md` 与 `ADAPTER_GUIDE.md` 是消费它们的方式 |
+| [sdk-ts/](sdk-ts/) | TypeScript 实现：纯 ESM，零运行时依赖，无构建步骤 |
+| [sdk-py/](sdk-py/) | 同一份契约的 Python 实现，只依赖 `pyyaml` |
 | [runtime/](runtime/) | DSH 宿主的 Agent Runtime：按 Profile 的 `channel` 接入工具（mcp / skill / cli / http） |
 | [runtime-claude/](runtime-claude/) | Claude Agent SDK 宿主的第二个 Runtime，消费同一份 Profile 契约 |
+| [runtime-agentscope/](runtime-agentscope/) | AgentScope 宿主的第三个 Runtime，经 Python SDK 消费同一份 Profile |
 | [cli/](cli/) | `cepctl`：六个子命令 + 一键演示 |
 | [mcp-server/](mcp-server/) | MCP 服务端：JSON-RPC over stdio，把能力暴露成三个只读工具 |
 | [skills/](skills/) | DSH Skill：时效分析技能 |
@@ -107,7 +133,7 @@ make claude-test     # Claude Runtime   38 通过
 
 - **Provider 未接真实系统**：三个平台类 Provider 读的是 `config/fixtures/` 下的脱敏快照。链路的形状对，数据的真实性未证。
 - **身份是请求头自述**：`X-CEP-Principal` 由调用方自己填，没有做主体认证。账本里的 `principal_ref` 可被伪造。
-- **跨宿主语义一致性无证据**：两个 Runtime 证明的是「同一份 Profile 能被两个完全不同的宿主消费」，不证明「两个宿主给出同样的回答」。
+- **跨宿主语义一致性无证据**：三个 Runtime 证明的是「同一份 Profile 能被三个完全不同的宿主消费」，不证明「三个宿主给出同样的回答」。已经证到的比这窄但更硬：两个 SDK 实现在同一输入上算出逐字节相同的结果。
 
 它证明的是链路与契约成立。要进生产，还差真实 Provider 接入、真实 IAM、规模与性能验证。
 

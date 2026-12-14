@@ -190,3 +190,33 @@ SDK 的接入计划里，`cliTools[].argsTemplate` 当前只接字符串。Profi
 `make runtime-verify` 会先跑 `runtime-dump`，它要求 `.cep-runtime/` 里已存在 `cep-runtime` profile（需先 `make runtime-install`）。CI 与干净环境下这一步会失败，与代码改动无关。
 
 **影响**：`make runtime-test`（113 条）已覆盖逻辑，`runtime-verify` 只多一层装配断言。CI 里本来就跳过 `runtime-check` / `runtime-smoke`，同属需要本机 DSH 的类别。
+
+---
+
+## 实施中发现的契约不准（S3 文档核对时补，2026-12-14）
+
+写开发者文档时逐条比对文档与实际行为，发现三处不准。记在这里，因为它们都会让读者做出错误判断。
+
+### 一、sdk-ts 不是 TypeScript
+
+本仓库与计划文档里多次写「TypeScript 核心」。实测：`sdk-ts/src` 下是 14 个 `.js` 文件（ESM），没有 `tsconfig.json`，没有编译步骤。
+
+目录名里的 `ts` 指的是「TS 那一侧」（与 `sdk-py` 相对），不是语言。准确说法是 **plain ESM JavaScript，零运行时依赖，无构建步骤**。
+
+真正用 TypeScript 的是 `client/`（`types.generated.ts`、`tsc --noEmit`）。两者别混。
+
+**为什么这条值得记**：说「用 TypeScript 写」会让读者以为需要 `pnpm build` 才能用 SDK。实际是 `import` 直接用。这类错误在文档里比在代码里更贵——它挡住的是第一次接入。
+
+### 二、`buildLedgerRecord` 只在注入 id 时是纯函数
+
+见 API.md §1.1 的补充表。缺省路径会生成含 80 位随机段的 ULID，两个实现取法不同，跨语言比对会不一致。
+
+**约定**：调用方必须自己给 `manifestId` 与 `bundleId`。账本要能幂等重传，随机 id 会让重传变成新增。
+
+### 三、`pathRoots` 传空对象与「不做锚定」不是一回事
+
+传 `{}` 会抛 `MountConfigError`（`root_hint` 找不到对应的根），而不是「不锚定、原样保留」。要「不锚定」的正确做法是**不传这个键**（`opts` 里没有 `pathRoots`）。
+
+新写适配器最容易在这里踩一次：以为传空对象等于关闭锚定，结果启动就抛错，而错误信息说的是「root_hint 找不到」，看起来像 Profile 的问题。
+
+同理：不传 `pathRoots` 时 skills 的相对路径仍可能读到（按 cwd 解析），所以「能读到」不代表「路径配置对了」——只有 cwd 恰好是代码根时才碰巧可用。

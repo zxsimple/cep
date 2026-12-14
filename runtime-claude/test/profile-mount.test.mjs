@@ -58,7 +58,10 @@ function mcpTool(name, options) {
       ? { measure: '转运时效', definition_version: 'v2.3', valid_from: '2026-11-01' }
       : settings.constraints,
     authz: { scope: 'metric:read:sc', readonly: true },
-    ...(settings.provider_id === undefined ? {} : { provider_id: settings.provider_id })
+    ...(settings.provider_id === undefined ? {} : { provider_id: settings.provider_id }),
+    // 场景级默认参数（来自 Spec 的 rendering.tool_arguments）。按需透传，
+    // 不传时保持不出现该键，避免让「没有默认参数」与「默认参数为空」两种情形混同。
+    ...(settings.argument_defaults === undefined ? {} : { argument_defaults: settings.argument_defaults })
   }
 }
 
@@ -618,4 +621,47 @@ test('用例 29：声明性键（D2）不得作为工具入参发出，工具段
     ['measures', 'require_source_uri', 'valid_from'],
     '被剔除的键必须留痕且按字典序'
   )
+})
+
+test('30. 场景级默认参数必须补上，{task} 有任务文本时替换、无任务文本时丢弃', async () => {
+  // 这一条锁的是一个真实的行为分叉：Profile 把 domain 这类必填项固化在
+  // rendering.tool_arguments 里，服务端 schema 是 required。此前 Claude 侧只做
+  // 声明性键过滤、不补默认参数，于是同一份 Profile 在 DSH 上能调 query_ontology、
+  // 在 Claude 上必然失败（服务端回「参数 domain 必填」）。两个宿主行为不一致，
+  // 而工具清单看起来完全一样——这种分叉最难发现。
+  // 场景级默认参数来自 Spec 的 rendering.tool_arguments，编译后落在 Profile 的
+  // tools[].argument_defaults。这里显式构造两份：本体域是固定值，
+  // 知识库的 query 是 {task} 占位符（要按本轮任务文本替换）。
+  const profile = makeProfile({
+    tools: [
+      mcpTool('query_metric'),
+      mcpTool('query_ontology', { argument_defaults: { domain: 'logistics/sc' } }),
+      mcpTool('search_kb', { argument_defaults: { query: '{task}' } })
+    ]
+  })
+  const plan = buildMountPlan(profile)
+
+  // 情形一：还没有本轮任务文本（挂载期预热）。{task} 无法替换，
+  // 必须丢弃该默认值而不是把占位符当参数发出去。
+  let task = ''
+  const beforeTurn = buildPermissionOptions(plan, { getTask: () => task })
+  const cold = await beforeTurn.canUseTool('mcp__metric_platform__search_kb', {})
+  assert.equal(cold.behavior, 'allow')
+  assert.deepEqual(cold.updatedInput, {}, '无任务文本时，带 {task} 的默认值必须被丢弃')
+  const skipped = beforeTurn.decisions.find((item) => Array.isArray(item.unresolvedTaskKeys))
+  assert.ok(skipped !== undefined, '丢弃 {task} 默认值必须留痕，不能静默')
+  assert.ok(skipped.unresolvedTaskKeys.includes('query'), '留痕里要点名是哪个键')
+
+  // 情形二：本轮有任务文本，domain 必须补上，{task} 必须替换成任务文本。
+  task = '华南转运时效为什么下降'
+  const afterTurn = buildPermissionOptions(plan, { getTask: () => task })
+  const ontology = await afterTurn.canUseTool('mcp__metric_platform__query_ontology', {})
+  assert.equal(ontology.behavior, 'allow')
+  assert.equal(ontology.updatedInput.domain, 'logistics/sc', '必填的 domain 必须由默认参数补上')
+  const added = afterTurn.decisions.find((item) => Array.isArray(item.addedDefaults))
+  assert.ok(added !== undefined, '补上的默认参数必须留痕')
+  assert.ok(added.addedDefaults.includes('domain'), '留痕里要点名补了哪个键')
+
+  const kb = await afterTurn.canUseTool('mcp__metric_platform__search_kb', {})
+  assert.equal(kb.updatedInput.query, task, '{task} 必须替换成本轮任务文本')
 })

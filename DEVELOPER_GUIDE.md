@@ -26,8 +26,33 @@ Measured environment and baselines (the hard numbers this document was written a
 | `make validate` | 14 passed, 0 failed | Actual run |
 | `make test` | 268 passed | Actual run |
 | `make runtime-test` | 113 passed (floor 113) | Actual run |
-| `make claude-test` | 38 passed (floor 38) | Actual run |
+| `make claude-test` | 41 passed (floor 41) | Actual run |
+| `make sdk-verify` | 120 contract cases + 65 IO tests | Actual run |
+| `make sdk-py-verify` | 120 contract cases + 102 pytest + four differential segments | Actual run |
 | Minimal skeleton | `examples/minimal-agent/` | Referenced by section 4 and by every Step below |
+
+---
+
+## Two Paths Through This Document
+
+The eight steps in section 3 are still the best description of the chain, and they can be read two ways. Which one you want decides where to start.
+
+| If you are | Start with | Why |
+| --- | --- | --- |
+| Wiring a new host today | this section, then section 3 for what each step *means*, then `sdk/ADAPTER_GUIDE.md` for the seven calls that now carry it | The SDK already implements every step; what remains yours is `translate(plan)` |
+| Understanding the chain, or debugging what the SDK did | section 3 straight through, then its closing section, "The Eight Steps, Rewritten with the SDK" | Nothing above `translate` is hidden; when a host misbehaves you need to know which half the fault is in |
+
+The difference in size is the point:
+
+    // with the SDK — three lines, and these are all of them
+    profile = fetchProfile({ cepBaseUrl, scene, principal, scopes, cacheDir })
+    plan    = buildMountPlan(profile, { pathRoots, nodeExecutable, providerEnv, hostSupportsCli })
+    host    = translate(plan)
+
+    // without it — the eight steps of section 3, by hand.
+    // The third adapter in this repository is 557 non-comment lines: these eight steps, wired into one host.
+
+Both paths end in the same place: a host that holds a Profile, exposes only the declared tools, applies the scene's constant arguments, and leaves a ledger behind. Every step below therefore names the SDK function that carries it, so the two readings check each other instead of competing.
 
 ---
 
@@ -225,6 +250,8 @@ The eight steps below are the core of this document. Each is organized as "goal 
 
 **Goal**: get one definite scene description at mount time, and never ask the origin for context again for the rest of the session.
 
+**In the SDK**: `fetchProfile`. The conditional request, the 304 reuse, the disk cache and the offline fallback all live inside it; you pass `cacheDir`, `principal` and `scopes`. Note what it deliberately does *not* do: it never derives an ETag locally, it only reuses the `etag` response header stored with the cache entry — which is exactly the trap this step warns about.
+
 **Key points**
 
 1. Send `X-CEP-Principal` and `X-CEP-Scopes`. Missing identity is 401, zero scopes is 403 — these are not "cannot connect", so do not paper over them with a cache.
@@ -280,6 +307,8 @@ Run it again:
 
 **Goal**: concatenate the "unchanging over time" part of the Profile into a single system prompt whose prefix can be reused from the prompt cache.
 
+**In the SDK**: `buildMountPlan` returns both prompt shapes at once — `stableSections[]` and the assembled `systemPrompt`, whose tool block (with the three metric-definition keys) is `renderToolSection`. Skill bodies are the one deliberate exception: the plan carries only `{name, path, providerKey}` because reading a file would make it impure, so `loadSkillBodies(plan)` reads them and the host appends them to the stable section.
+
 **Key points**
 
 1. **Concatenate stable sections verbatim — no sorting, no deduplication, no padding for empty sections.** Determinism is a hard requirement: the same Profile must produce a byte-for-byte identical prefix on every build, or the host-side prompt cache cannot hit. Once the prefix wobbles, the entire cache is invalidated, and "the same question answered on two different grounds" becomes impossible to reproduce.
@@ -326,6 +355,8 @@ Actual run (`Skill 指引` comes from the Provider whose `channel=skill`, see St
 ### Step 3 Translate `channel` into Host Capability
 
 **Goal**: the Profile says "how to connect"; you turn that into something the host understands.
+
+**In the SDK**: `buildMountPlan` does the planning half — `mcpServers` aggregated by access-endpoint signature, plus `skills`, `cliTools`, `deniedTools`, `warnings` — and takes `pathRoots` as the anchoring input. Executing a channel is `createMcpChannel` / `createCliChannel` (handshake, `tools/list`, argument templates, timeouts, error wrapping). What no library can decide is your host's configuration shape: that is `translate`, and it is the only part that is yours.
 
 Four channels, four landing spots. The mapping tables come first; the reasoning for each follows.
 
@@ -387,6 +418,8 @@ The http channel is the old shape in which "data may only be read through the CE
 
 **Goal**: remove "capabilities a business agent should not have" from the tool set entirely.
 
+**In the SDK**: `buildAllowlist(plan)` produces the `mcp__server__tool` names, and `isToolAllowed(plan, name)` is the gate at call time. That second call encodes the rule the three hosts disagreed on: full and bare names are both accepted, the default is deny, and `deniedTools` is harder than `allowedTools`.
+
 **Key points**
 
 **Why a business agent should not have Bash**: hosts like Claude Code ship `Bash` / `Read` / `Write` / `Edit` / `Glob` / `Grep` / `WebFetch` / `Task` — enough to read and write any file on the machine, run any command, reach the internet past the allowlist, and spawn unconstrained sub-agents. A Runtime doing read-only timeliness analysis that gets these becomes an analysis assistant turned into a machine with a shell: it can change configuration, read credentials out of environment variables, and write data anywhere. **This is not "we would not use them", it is "they must not exist".**
@@ -425,6 +458,8 @@ On the DSH side the landing spot differs but the semantics are the same: on `age
 ### Step 5 Merge Default Arguments and the `{task}` Placeholder
 
 **Goal**: make tools that are "declared and therefore callable", rather than "declared but missing arguments".
+
+**In the SDK**: three calls in order — `toolArgumentView(plan, name)` (the already-merged scene constants, in the shape the merge expects), `mergeToolArguments(...)` (the `{task}` substitution, which warns instead of sending an empty string), and `filterArguments(...)` (the intersection with `inputSchema`, with the dropped keys reported back).
 
 **Key points**
 
@@ -484,6 +519,8 @@ The third one is the untrusted-source demo that ships with CEP: its body literal
 
 **Goal**: run one conversation turn to completion and read the evidence the tools return correctly.
 
+**In the SDK**: `extractToolResultText(value)` — string, block array, or a nested `{content}`/`{output}`/`{text}`, and `''` only when there is genuinely nothing. It exists because all three hosts wrote this function and one of them shipped the `长度=0` bug in key point 2.
+
 **Key points**
 
 1. **The loop's termination condition belongs to the host's semantics, not to your imagination.** The Claude SDK uses the async iterator of `query()` plus `maxTurns`; DSH uses `agent` lifecycle events; a hand-rolled minimal loop is a while loop: call the model → if it returns tool calls, execute them and feed the results back → otherwise stop. The common point of all three: **tool results must be fed back within the same turn**, not treated as a new user message that starts a fresh turn.
@@ -523,6 +560,8 @@ Actual run:
 
 **Goal**: make "what happened while offline" auditable.
 
+**In the SDK**: `buildLedgerRecord(...)` builds the record with the field names of the online Manifest and a microsecond `ts` (ruling D6), with `hash` excluding `ts` and itself; `createLedger` / `writeLedgerLine` / `postLedgerBatch` do the on-disk-first write, the per-day path and the idempotent batch upload. You still decide which transport carries the upload.
+
 **Key points**
 
 1. **The order must be "local disk first, batch upload after".** Before the change, every turn's assembly happened inside CEP, so the ledger was naturally written by the server. After the change, assembly happens locally in the runtime; if the ledger still lives only on the server, then "keep working while CEP is unreachable" loses the audit trail as well — every assembly during the outage vanishes into thin air.
@@ -553,6 +592,8 @@ The same batch sent again:
 ### Step 8 Self-Check: Use Evidence to Prove "No Re-Fetching Context After Mount"
 
 **Goal**: turn the design requirement "do not go back to the origin every turn" into an assertion somebody else can reproduce.
+
+**In the SDK**: `checkDecoupled(runtime)` runs four checks in a fixed order — `mounted`, `spec_hash_present`, `no_context_refetch_after_mount`, `constraints_localized` — and returns `{decoupled, checks, requestCount}`. It accepts three equivalent runtime shapes, so you do not have to reshape your own data to be checked.
 
 **Key points**
 
@@ -586,6 +627,35 @@ The same batch sent again:
     manifest_id=manifest_01M9CVX9FKK9XRR04KD12MZZJG  outcome=degraded
 
 This output is worth reading in full: **the cache guarantees "it starts, the metric-definition version is right, the tool list is right"; it does not guarantee "the data can be fetched".** All three Providers in this repository point at the same `mcp-server`, which reads CEP's fixtures internally, so with CEP entirely down data fetching necessarily fails. Write the two things separately, or somebody will misread "offline startup works" as "offline operation works".
+
+### The Eight Steps, Rewritten with the SDK
+
+Everything above, as three lines:
+
+    profile = fetchProfile({ cepBaseUrl, scene, principal, scopes, cacheDir })
+    plan    = buildMountPlan(profile, { pathRoots, nodeExecutable, providerEnv, hostSupportsCli })
+    host    = translate(plan)
+
+Which is to say, step by step:
+
+| Step | SDK call | What is still yours |
+| --- | --- | --- |
+| 1 Fetch the Profile | `fetchProfile` | the cache directory, and the judgement of what a 403 means |
+| 2 Build the systemPrompt | `buildMountPlan`, `loadSkillBodies` | where the prompt slot is, and whether sections can be registered separately |
+| 3 Translate `channel` | `buildMountPlan`, `createMcpChannel` / `createCliChannel` | your host's configuration shape — that is `translate` |
+| 4 Tool allowlist | `buildAllowlist`, `isToolAllowed` | how the host narrows its tool set: four layers, or one `restrict` |
+| 5 Merge arguments | `toolArgumentView`, `mergeToolArguments`, `filterArguments` | where in the tool-call path to sit |
+| 6 Run one turn | `extractToolResultText` | the loop's termination condition, and the turn cap |
+| 7 The ledger | `buildLedgerRecord`, `createLedger` | which transport carries the upload |
+| 8 Self-check | `checkDecoupled` | nothing — the four checks and their order are the contract |
+
+**What is saved is repetition, not understanding.** Three things do not move into a library, and should not:
+
+1. **The host's shape.** Four permission layers or one `restrict`; one prompt string or registerable sections; an async iterator or a turn cap. No library can answer these for a host it has never seen, and guessing produces the least informative failure there is: "cannot connect".
+2. **The traps, which you still need to be able to recognise.** A tool that is on the allowlist and still refused, a tool that is declared and still uncallable, a result that came back and still shows zero. The SDK now owns all three classes; your job is to know they exist, so that a symptom points at the right half rather than at the model.
+3. **The boundary.** The plan is host-neutral, `translate` is not. Purity is a hard rule rather than a style because it turns "something is wrong" into "the plan is wrong, or my translation is wrong" — a question you can answer in one command.
+
+The honest summary: wiring a host went from *eight steps plus three traps you have to know* to *one function you have to write, plus three traps you no longer have to know — but still should*. Skipping section 3 still ships a working host. What it costs is the ability to tell a host bug from a contract bug, which is the expensive half of the debugging.
 
 ---
 
@@ -857,7 +927,7 @@ Writing them down honestly is more useful than two more pages of "best practices
 | --- | --- | --- |
 | **Real Providers are not connected** | During the demo all three platform-class Providers point at the same `mcp-server`, which reads CEP's fixtures internally. Connecting the real metric platform, ontology platform and knowledge base has not been verified | Every "data fetched successfully" in this document is at fixture level; the shape of the chain is right, the reality of the data is unproven |
 | **Credentials are yours to supply** | Real conversations on the Claude Runtime need `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL`; this machine has no valid credentials, and real conversations stop at authentication / quota | This guide has **not** completed a real conversation in a credential-free environment; existing project records (document 09 §9.7.6, document 18; internal documents, not distributed with the repo) show it stopping at `authentication_failed` / `429`, with no evidence beyond that |
-| **Cross-host semantic consistency has contract-level evidence only** | What the two Runtimes prove is "one and the same Profile can be consumed by two completely different hosts" — the fields suffice, the channels translate, the allowlist lands. It does **not** prove "two hosts give the same answer" | Contract level: 113 / 38 cases on the two Runtimes + a real-kernel smoke test; semantic level: no evidence |
+| **Cross-host semantic consistency has contract-level evidence only** | What the three Runtimes prove is "one and the same Profile can be consumed by three completely different hosts" — the fields suffice, the channels translate, the allowlist lands. It does **not** prove "three hosts give the same answer" | Contract level: 113 / 41 / 71 cases on the three Runtimes + a real-kernel smoke test; semantic level: no evidence |
 | **Performance is not verified at scale** | Single scene, 3 tools, single process: latency is on the order of 30ms (measured 22–27ms); behavior with scene switching, dozens of tools and high concurrency has not been tested | Only single-point numbers, no load test |
 | **Identity is self-declared in a header** | `X-CEP-Principal` is filled in by the caller; the MVP stage does no principal authentication | `principal_ref` in the ledger can be forged, so the scope of "auditable" is limited to "who said they were whom" |
 | **Several known unimplemented items on the Claude side** | `channel=skill` is parsed but not mounted; `channel=cli` is described only; the ledger batch sender is not wired up; running every tool call through a `PreToolUse` hook is not implemented | Each one is faithfully recorded in document 09 §9.7.6 and document 18 |

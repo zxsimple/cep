@@ -51,13 +51,30 @@ When it works you will see: the scene resolved deterministically (`resolved_by=i
 
 ## Build your own agent
 
+Two paths, one contract. Pick the one that matches what you are doing.
+
+**Path one: wire a new host on the SDK.** Mounting is three lines of pseudo-code, and everything above `translate` is already written:
+
+```text
+profile = fetchProfile({ cepBaseUrl, scene, principal, scopes, cacheDir })
+plan    = buildMountPlan(profile, { pathRoots, nodeExecutable, providerEnv, hostSupportsCli })
+host    = translate(plan)   // mcpServers → the host's MCP config; allowedTools → its allowlist;
+                            // systemPrompt → its prompt slot; toolArguments → merged at call time
+```
+
+Seven steps, one per SDK function, in [sdk/ADAPTER_GUIDE.md](sdk/ADAPTER_GUIDE.md). The three hosts in this repository are working `translate` implementations, 557 to 2218 non-comment lines each; a fourth host is estimated at 450 to 600, extrapolated from the third.
+
+**Path two: understand the chain first.** [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) walks the same work by hand in eight steps — fetch the Profile → compose the system prompt → translate `channel` → apply the allowlist → merge arguments → run one turn → write the ledger → self-check. Nothing above is hidden there; that is the point of reading it once.
+
+If you want a running skeleton rather than a guide, `examples/minimal-agent/` is the five-step version of path two:
+
 ```bash
 cd examples/minimal-agent && node agent.mjs
 ```
 
-A zero-dependency single file, five steps end to end: fetch the Profile → compose the system prompt → spawn the MCP subprocess → call a tool and get evidence carrying `source_uri` → write the local ledger. It **does not call an LLM** — it proves the wiring works, not that a model answers well.
+A zero-dependency single file: fetch the Profile → compose the system prompt → spawn the MCP subprocess → call a tool and get evidence carrying `source_uri` → write the local ledger. It **does not call an LLM** — it proves the wiring works, not that a model answers well.
 
-Full methodology: [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md). Architecture and module responsibilities: [ARCHITECTURE.md](ARCHITECTURE.md).
+Architecture and module responsibilities: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Verification
 
@@ -70,10 +87,14 @@ make cli-test        # CLI channel              13 passed
 make mcp-test        # MCP channel              16 passed
 make client-verify   # TS client                31 passed (incl. tsc + drift check)
 make runtime-test    # DSH runtime              113 passed
-make claude-test     # Claude runtime            38 passed
+make claude-test     # Claude runtime            41 passed
+make agentscope-test # AgentScope runtime         71 passed
+make sdk-verify      # SDK (TypeScript)        120 contract cases + 65 IO tests
+make sdk-py-verify   # SDK (Python)            120 contract cases + 102 pytest + differential
+make sdk-diff        # cross-language diff     42 + 240 + 5 + 468 inputs, byte-identical
 ```
 
-`make runtime-check` (assembly assertion) and `make runtime-smoke` (real-kernel handshake) require the DSH desktop application to be installed locally; CI skips them.
+`make runtime-check` (assembly assertion) and `make runtime-smoke` (real-kernel handshake) require the DSH desktop application to be installed locally; CI skips them. `make sdk-diff` is the only hard evidence that the two SDK implementations are equivalent — passing the same 120 cases on both sides is not enough.
 
 ## Stack
 
@@ -81,7 +102,8 @@ make claude-test     # Claude runtime            38 passed
 | --- | --- |
 | Server | Python 3.12 · FastAPI 0.165 · pydantic 2.14 |
 | Client | TypeScript 5.9 (zero runtime dependencies, types generated from OpenAPI) |
-| Runtime | DSH 0.2.3-alpha.2 · Claude Agent SDK 0.3.337 |
+| SDK | **One contract, two implementations**: TypeScript (zero runtime dependencies, no build step) and Python (`pyyaml` only), pinned by 120 executable cases plus a cross-language differential test |
+| Runtime | DSH 0.2.3-alpha.2 · Claude Agent SDK 0.3.337 · AgentScope 2.0.13 |
 | Channels | cepctl CLI · MCP server (zero dependencies) · DSH Skill |
 | Storage | **No database, no middleware**: configuration as code (YAML/JSON), ledgers are append-only JSONL |
 
@@ -91,8 +113,12 @@ make claude-test     # Claude runtime            38 passed
 | --- | --- |
 | [service/](service/) | Python server: Spec validation, scene resolution, semantic routing, context assembly, Providers, Manifest ledger, Profile compiler, HTTP API |
 | [client/](client/) | TypeScript client; its contract is generated from OpenAPI |
+| [sdk/](sdk/) | The contract and its guides: `spec/` holds the language-neutral schema, the 120 cases, the seven rulings and the API document; `README.md` and `ADAPTER_GUIDE.md` are how you consume them |
+| [sdk-ts/](sdk-ts/) | TypeScript implementation: plain ESM, zero runtime dependencies, no build step |
+| [sdk-py/](sdk-py/) | Python implementation of the same contract; depends on `pyyaml` only |
 | [runtime/](runtime/) | Agent Runtime for the DSH host: wires tools per the Profile's `channel` (mcp / skill / cli / http) |
 | [runtime-claude/](runtime-claude/) | Second Runtime on Claude Agent SDK, consuming the same Profile contract |
+| [runtime-agentscope/](runtime-agentscope/) | Third Runtime on AgentScope, consuming the same Profile through the Python SDK |
 | [cli/](cli/) | `cepctl`: six subcommands plus a one-shot demo |
 | [mcp-server/](mcp-server/) | MCP server: JSON-RPC over stdio, exposing three read-only tools |
 | [skills/](skills/) | DSH Skill for timeliness analysis |
@@ -107,7 +133,7 @@ This repository is a **proof-of-concept** MVP, not a production-ready platform. 
 
 - **Providers are not connected to real systems.** The three platform Providers read desensitized snapshots under `config/fixtures/`. The shape of the chain is right; the authenticity of the data is unproven.
 - **Identity is self-reported via request header.** `X-CEP-Principal` is filled in by the caller; there is no subject authentication. The `principal_ref` in the ledger can be forged.
-- **No evidence of cross-host semantic equivalence.** The two runtimes prove that *one Profile can be consumed by two very different hosts*, not that *both hosts produce the same answer*.
+- **No evidence of cross-host semantic equivalence.** The three runtimes prove that *one Profile can be consumed by three very different hosts*, not that *all three hosts produce the same answer*. What is proven — byte for byte — is narrower: the two SDK implementations compute identical results from identical input.
 
 What it proves is that the chain and the contract hold. Getting to production still requires real Provider integration, real IAM, and scale/performance validation.
 

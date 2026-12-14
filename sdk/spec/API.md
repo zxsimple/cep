@@ -28,13 +28,25 @@
 
 ### 1.1 纯函数是硬约束
 
-七个函数里，除 fetchProfile（网络与缓存）与 checkDecoupled（读运行时状态）之外，都是**纯函数**：
+七个函数里，四个是**严格纯函数**：`buildMountPlan`、`mergeToolArguments`、`filterArguments`、`buildAllowlist`。
 
 - 不读盘、不联网、不读机器时钟、不读 process.env；
 - 所有环境事实（根目录、Node 可执行文件、Provider 环境变量、宿主能力）都由参数显式传入；
 - 同一份输入必须得到逐字节相同的输出。
 
-为什么必须这么定：用例是「给定 input 算出 expect」的，只要函数里有一处环境依赖（例如用 process.execPath 解析裸名 node），TS 与 Python 就永远算不出同一份 expect，契约用例直接失效。
+为什么必须这么定：用例是「给定 input 算出 expect」的，只要函数里有一处环境依赖（例如用 process.execPath 解析裸名 node），两种语言就永远算不出同一份 expect，契约用例直接失效。
+
+#### 三个「有条件」的函数（实测补充，2026-12-14）
+
+| 函数 | 条件 | 说明 |
+| --- | --- | --- |
+| `fetchProfile` | 总是有副作用 | 网络与磁盘缓存。契约用例不覆盖它，由各自的测试用桩覆盖 |
+| `checkDecoupled` | 总是有副作用 | 读运行时状态 |
+| `buildLedgerRecord` | **注入 `manifestId` 与 `bundleId` 时才是纯的** | 缺省时会调 `newUlid(nowMs)` 生成标识，而 ULID 含 80 位随机段。同一份输入两次调用得到两个 `manifest_id`，`hash` 也随之不同 |
+
+`buildLedgerRecord` 这条是实施中发现的：契约用例一律显式注入这两个 id，所以用例全绿，但「纯函数」的表述对缺省路径不成立。
+
+**约定**：调用方必须自己提供 `manifestId` 与 `bundleId`（账本要能幂等重传，随机生成的 id 让重传变成新增一条）。SDK 保留缺省生成只是为了让演示脚本能跑，不是推荐用法。两个实现对随机段的取法不同，因此**不要用缺省路径做跨语言比对**。
 
 ### 1.2 规范化 JSON（canonical JSON）
 
