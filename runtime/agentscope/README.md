@@ -1,73 +1,93 @@
-# runtime-agentscope：第三个宿主适配器（AgentScope 2.0.13 / cep-sdk-py）
+# CEP AgentScope Runtime (runtime/agentscope)
 
-本包是 CEP 的第三个宿主适配器。它存在的目的不是再跑一遍业务，而是回答一个可证伪的问题：
+**English** | [中文](README.zh-CN.md)
 
-> 我们抽出来的中间表示（MountPlan）到底中立，还是只是「刚好能塞进前两个宿主」？
+A CEP host adapter built on **AgentScope 2.0.13**. It translates the mount plan (`MountPlan`) that CEP
+hands down into AgentScope's MCP wiring, permission rules and toolkit, then writes one ledger record per
+turn. The contract of that representation lives in `sdk/spec/`; this package does not re-explain its design.
 
-答案是：**中立到工具名为止，四处没有覆盖**（见文末）。工具名这一条是硬证据——AgentScope
-8 行接线就能把 `MountPlan.allowedTools` 直接用成自己的白名单，一个字符都不用翻译。
-
-- 语言 / 依赖：Python 3.12 + `agentscope==2.0.13` + 同仓 `sdk/cep-sdk-py`
-- 代码量：**核心 1077 行（非注释 557 行）**，测试 1202 行，演示 228 行
-- Profile 结构字段名出现次数：**0**
-- 直接用到的 Profile 字段：**1 处**（账本要每个工具的 constraints 与 authz，中间表示没带）
+- Language / deps: Python 3.12 + `agentscope==2.0.13` + the in-repo `sdk/cep-sdk-py` (import name `cep_sdk_py`)
+- Source: **11 `.py` files, 1445 lines total**; **772 lines** after dropping blank lines, full-line
+  comments and docstrings (85 of those lines are the `scripted_model.py` test double, leaving 1360 / 725)
+- Tests: **77 pytest cases** (71 passed + 6 skipped when node is missing); an 11-step demo script
+- Occurrences of Profile structural field names: **0**
+- Profile keys read directly: **1** (the ledger needs each tool's `constraints` and `authz`, see section 7)
 
 ---
 
-## 一、怎么装
+## 1. Install
 
-AgentScope 需要单独一个虚拟环境（本仓库的 service 虚拟环境里没有它）：
+AgentScope needs its own virtualenv (the repo's service virtualenv does not have it):
 
 ```bash
 python3 -m venv /tmp/as-venv
 /tmp/as-venv/bin/python -m pip install agentscope==2.0.13 pytest
 ```
 
-Node 与 CEP 服务是跑通链路的前置条件（MCP server 是 Node 进程，数据来自 CEP）：
+Two more prerequisites for the full path: node on `PATH` (the MCP server is a Node process) and a
+running CEP service (that is where the Profile comes from):
 
 ```bash
-# 终端 1：CEP 服务
-cd <repo> && make api            # 监听 127.0.0.1:8010
+# terminal 1: the CEP service
+cd <repo> && make api            # listens on 127.0.0.1:8010
 
-# 终端 2：确认 node 在 PATH 上
-export PATH=<node 目录>:$PATH && node -v
+# terminal 2: node must be on PATH
+export PATH=<node dir>:$PATH && node -v
 ```
 
-本包不发布到索引，用 `PYTHONPATH` 引用同仓的 cep-sdk-py；演示与测试脚本自己拼好了路径，
-手工 import 时才需要：
+This package is not published to any index; it references the in-repo `sdk/cep-sdk-py` through
+`PYTHONPATH`. The demo and test scripts build that path themselves, so you only need it for manual
+imports:
 
 ```bash
 export PYTHONPATH=<repo>/sdk/cep-sdk-py:<repo>/runtime/agentscope
 ```
 
-## 二、怎么跑
+## 2. Run
 
 ```bash
-# 1) 演示（真连 MCP、真调工具、真拿证据；不接 LLM）
+# 1) demo: really connects to MCP, really calls tools, really gets evidence; no LLM involved
 /tmp/as-venv/bin/python runtime/agentscope/scripts/demo.py
 
-# 2) 测试（71 条；其中 6 条真起 Node 子进程，缺 node 或缺 CEP 时跳过并说明原因）
+# 2) tests: 77 cases (6 spawn a Node subprocess; they skip when node is absent or CEP is unreachable)
 cd runtime/agentscope && /tmp/as-venv/bin/python -m pytest
 ```
 
-### 看到什么算成功
+Equivalent make targets (`AS_PYTHON` must point at an interpreter that has both pytest and agentscope):
 
-演示：`0` 全部通过，`2` 环境不足（缺 agentscope、PATH 上没有 node、CEP 不可达且本地无缓存）。
-CEP 不可达但本地有 Profile 缓存时按离线回落继续跑，`Profile 来源` 会显示 `offline_cache`。
-
-演示的每一步都是一个断言，任一步不满足就以非零码退出。通过时最后三行是：
-
-```
-通过 no_context_refetch_after_mount：挂载后新增上下文请求 0 次（允许 0 次）
-通过 constraints_localized：全部工具的约束已随 Profile 下发
-decoupled=True  requestCount=1
-
-演示结论：Profile 经中间表示挂进 AgentScope，工具真实被调用，证据带 source_uri 回到对话。
+```bash
+make AS_PYTHON=/tmp/as-venv/bin/python agentscope-test   # 77 passed, guard floor 77
+make AS_PYTHON=/tmp/as-venv/bin/python agentscope-demo
 ```
 
-关键中间输出（真实运行，2026-12-14）：
+### What success looks like
+
+The demo has 11 steps and every step is an assertion:
+
+- Exit code `0`: everything passed, and the last line reads
+  `演示结论：Profile 经中间表示挂进 AgentScope，工具真实被调用，证据带 source_uri 回到对话。`
+- Exit code `2`: the environment is not enough (agentscope missing, no node on `PATH`, CEP
+  unreachable and no local cache). It prints a plain-language reason, not a stack trace.
+- Any other non-zero code: an assertion in one step failed.
+
+When CEP is unreachable but a local Profile cache exists for the scene, the demo continues on the
+offline fallback and `Profile 来源` shows `offline_cache`. When CEP is reachable it is `network`
+(first fetch) or `revalidated` (ETag revalidation).
+
+For the tests, success is `77 passed`. Remove node from `PATH` and run the same command and you get
+`71 passed, 6 skipped` — the skipped ones are exactly the 6 that spawn a Node subprocess, not
+silently passing tests.
+
+Below is real output from 2026-12-14 (trimmed; absolute paths elided):
 
 ```
+[1/11] 环境事实
+agentscope 版本：2.0.13
+
+[2/11] 取 Profile（CEP）
+Profile 来源：revalidated  场景：timeliness-analysis
+systemPrompt 行数：271
+
 [5/11] AgentScope 连上 MCP，工具名与白名单逐字比对
 list_tools：["mcp__metric_platform__query_metric", "mcp__metric_platform__query_ontology", "mcp__metric_platform__search_kb"]
 结论：AgentScope 的工具命名与 ours 逐字相同，白名单不需要二次翻译。
@@ -76,73 +96,80 @@ list_tools：["mcp__metric_platform__query_metric", "mcp__metric_platform__query
 实际发出的参数：{"definition_version": "v2.3", "measure": "转运时效"}
 证据地址：["metric://sf/timeliness/transfer@v2.3"]
 
-[7/11] {task} 占位符替换与声明性约束过滤
-实际发出的参数：{"query": "转运时效下降的处置 SOP"}
-被丢弃的键：["measures", "valid_from"]
-证据地址：["kb://sop/transfer-delay-2024#sec3", "kb://cases/humen-1111-2025", "kb://untrusted/injection-demo"]
+[8/11] 白名单拒绝（默认拒绝，不降级）
+预期内的拒绝：工具 mcp__metric_platform__drop_table 不在本场景的 Profile 工具清单里
 
 [9/11] 完整 Agent 回合（脚本化模型驱动，不接 LLM）
 模型调用轮次：2
 工具结果里的证据：["onto://logistics/sc/transfer-nodes@v1.9#humen", "onto://logistics/sc/region@v1.9#south-china"]
-最终回答：本体已确认：证据：onto://logistics/sc/transfer-nodes@v1.9#humen；onto://logistics/sc/region@v1.9#south-china
+
+[11/11] 解耦自检
+通过 no_context_refetch_after_mount：挂载后新增上下文请求 0 次（允许 0 次）
+通过 constraints_localized：全部工具的约束已随 Profile 下发
+decoupled=True  requestCount=1
 ```
 
-账本落在 `runtime/agentscope/.cep-runtime/manifests/YYYY-MM-DD/<manifest_id>.jsonl`
-（不进版本库，也不碰仓库根的 `var/` 与公共运行时目录）。
+The ledger lands under the isolated home as `manifests/YYYY-MM-DD/<manifest_id>.jsonl`. The
+isolated home defaults to `<repo>/.cep-runtime/agentscope-runtime` (override with
+`CEP_AGENTSCOPE_HOME`); the demo script pins it to `runtime/agentscope/.cep-runtime`. Neither goes
+into version control, and neither touches the repo-root `var/`.
 
-## 三、目录结构
+## 3. Layout and module responsibilities
 
-| 文件 | 行数 | 职责 |
+| File | Lines | Responsibility |
 | --- | --- | --- |
-| `runtime_agentscope/__init__.py` | 82 | 门面：本包对外的唯一入口，也标出向 cep-sdk-py 与 AgentScope 各要了什么 |
-| `runtime_agentscope/paths.py` | 78 | 从自身位置推导代码根、隔离 home、node 可执行文件 |
-| `runtime_agentscope/mount.py` | 123 | 取 Profile → 编译接入计划 → 读 Skill 正文 → 拼 systemPrompt |
-| `runtime_agentscope/mcp_mount.py` | 234 | mcpServers → `StdioMCPConfig` / `HttpMCPConfig`；白名单 → `enable_tools` 与权限规则；工具名拆分；闸门改调 SDK 判定 |
-| `runtime_agentscope/arguments.py` | 116 | 默认参数合并（视图由 SDK 提供）、按 schema 过滤、必填项下放、`on_tool_call` 中间件 |
-| `runtime_agentscope/results.py` | 76 | 遍历消息里的 `tool_result` 块、提取 `source_uri` 证据；取文本由 SDK 提供 |
-| `runtime_agentscope/ledger.py` | 110 | 账本记录（含唯一一处 Profile 读取）与落盘 |
-| `runtime_agentscope/runtime.py` | 221 | 编排：mount / agent / invoke / record / selfcheck / close |
-| `runtime_agentscope/errors.py` | 37 | 两个宿主侧错误类型（带 `code` 与 `allow_continue`） |
-| `runtime_agentscope/scripted_model.py` | 85 | **测试替身**：不是 LLM 的 `ChatModelBase` 实现，驱动完整一轮对话 |
-| `scripts/demo.py` | 228 | 11 步演示，每步都是断言 |
-| `tests/*.py` | 1202 | 71 条 pytest |
+| `runtime_agentscope/__init__.py` | 86 | Facade: the only public entry point, also lists what this package takes from cep-sdk-py and from AgentScope |
+| `runtime_agentscope/paths.py` | 79 | Derives code root, isolated home, node executable and root-hint mapping from its own location |
+| `runtime_agentscope/mount.py` | 123 | Fetch Profile → compile mount plan → load Skill bodies → compose systemPrompt |
+| `runtime_agentscope/mcp_mount.py` | 234 | mcpServers → `StdioMCPConfig` / `HttpMCPConfig`; allowlist → `enable_tools` and permission rules; tool-name splitting; gate |
+| `runtime_agentscope/arguments.py` | 116 | Default-argument merge, schema filtering, required-key relaxation, `on_tool_call` middleware |
+| `runtime_agentscope/results.py` | 76 | Walk `tool_result` blocks in messages, extract `source_uri` evidence |
+| `runtime_agentscope/ledger.py` | 110 | Ledger record (holds the single Profile read) and writing it to disk |
+| `runtime_agentscope/scene_tracker.py` | 102 | Session-side scene memory: adopt on a hit, reuse the previous one on a miss, and log warnings |
+| `runtime_agentscope/runtime.py` | 397 | Orchestration: mount / scene / agent / invoke / record / selfcheck / close |
+| `runtime_agentscope/errors.py` | 37 | Two host-side error types (with `code` and `allow_continue`) |
+| `runtime_agentscope/scripted_model.py` | 85 | **Test double**: a `ChatModelBase` implementation that is not an LLM and drives one scripted turn |
+| `scripts/demo.py` | 229 | The 11-step demo, every step an assertion |
+| `tests/*.py` | 1409 | 77 pytest cases (including `conftest.py` at 214 lines) |
 
-## 四、适配器到底多少行，和另两个宿主比如何
+The 11 source files total 1445 lines; tests and demo are outside that figure and listed separately.
 
-同一套口径（`wc -l` 全量 / 去注释与文档后的行数）：
+## 4. Line counts: same ruler against the other two hosts
 
-| 适配器 | 全量 | 非注释 | 说明 |
+One ruler for all three, and both columns stated explicitly:
+
+- **Total**: `wc -l`, including comments, docs and blank lines.
+- **Code lines**: blank lines, full-line comments (Python `#`, JS `//` and whole `/* … */` blocks)
+  and documentation blocks (Python docstrings, JS JSDoc continuation lines) removed. One script
+  measured all three trees, and all four buckets add back up to the total in each case.
+
+| Adapter | Files | Total | Code lines |
 | --- | --- | --- | --- |
-| `runtime/`（DSH） | 3433 | 2221 | 含场景解析、CEP 客户端、能力层等宿主内建件 |
-| `runtime/claude/` | 1526 | 1006 | 含 219 行本地 Profile 客户端（SDK 已取代它） |
-| **`runtime/agentscope/`** | **1077** | **557** | 不含测试替身（85 行）；测试 1202 行单列 |
+| `runtime/dsh/src` | 9 `.js` | 3241 | 2077 |
+| `runtime/claude/src` | 9 `.js` | 1764 | 1135 |
+| **`runtime/agentscope/runtime_agentscope`** | **11 `.py`** | **1445** | **772** |
 
-**结论**：第三个宿主比第二个少 29% 全量行、少 45% 代码行，而它做的事情更多（权限规则映射、
-入参改写、消息结构遍历、证据提取）。这就是「中间表示 + 两份实现」的收益第一次可测量：
-第三个宿主不用再理解 Profile 的形状。
+The third host is 18% smaller than the Claude host in total lines and 32% smaller in code lines;
+against the DSH host it is 55% smaller in total lines and 63% smaller in code lines. Excluding the
+85-line test double gives 1360 / 725, and the conclusion does not change.
 
-但它**没有**落在 `sdk/spec/API.md` §5 的「100~200 行」目标里，仍然超了 2.7 倍。多出来的
-部分有明确归属，不是适配器写法松散：
+Module-for-module on the same ruler (only responsibilities that line up on both sides):
 
-| 多出来的能力 | 行数 | 为什么另外两个宿主没有 |
+| Responsibility | AgentScope | Claude |
 | --- | --- | --- |
-| 白名单 → 权限规则 + `enable_tools` + 闸门 | ~50 | Claude SDK 的 `allowedTools` / `canUseTool` 现成；AgentScope 要自己建 `PermissionContext` 与规则（判定本身已由 SDK 的 `isToolAllowed` 承担） |
-| 消息结构遍历与证据提取 | ~35 | Claude 的 `tool_result` 直接给文本；AgentScope 的块列表要先按 `type` 遍历、再取 `output`（取文本已由 SDK 的 `extractToolResultText` 承担，本包只剩消息结构与 `source_uri`） |
-| 必填项下放 + `on_tool_call` 中间件 | ~40 | AgentScope 在调用**前**按 schema 校验，校验失败连中间件都进不去（实测），必须先把「已由场景固定」的必填项从 schema 摘掉 |
-| Agent / AgentState / 模型装配 | ~30 | AgentScope 没有「只接工具」的运行时形态，必须自己造 agent |
-| 中文注释与错误信息 | 520 | 三个宿主同一标准，占比 48%（Claude 34%、DSH 35%） |
+| MCP wiring and permissions | `mcp_mount.py` 234 | `mcp-mount.js` 412 |
+| Runtime orchestration | `runtime.py` 397 | `runtime.js` 641 |
+| Ledger | `ledger.py` 110 | `manifest-ledger.js` 127 |
+| Path derivation | `paths.py` 79 | `paths.js` 80 |
+| Scene memory | `scene_tracker.py` 102 | `scene-tracker.js` 87 |
+| Entry point | `__init__.py` 86 | `index.js` 87 |
 
-**本轮已经把三块宿主无关的逻辑下沉到 SDK**：白名单闸门的判定（`isToolAllowed`）、默认参数
-视图（`toolArgumentView`）、工具结果取文本（`extractToolResultText`）。落点是 sdk/cep-sdk-py 的
-`adapter_helpers.py` 与 sdk/cep-sdk-ts 的 `adapter-helpers.js`，两侧同一批契约用例（`shared-helpers.json`）
-加同一批差分语料。
+Comment and documentation share is comparable across the three hosts (31% / 32% / 29%), so it does not
+explain this host's line count; the gap is the assembly layer the runtime has to build for itself.
 
-行的变化很有限：全量 1120 → 1077（-43），非注释 592 → 557（-35）。这是本轮最重要的量化结论：
-**重复写三遍的不是「行数大头」，而是「踩坑大头」**。省下的 35 行代码换来的是「第四个宿主不用
-再写第四遍、也不会再踩一次 content 数组」；真正占行数的是 AgentScope 自己的装配与配置翻译，
-那部分不是策略重复，砍掉就不是「下沉」而是「删功能」了。
+## 5. Profile field-name self-check
 
-## 五、Profile 字段名自查
+An adapter should not know Profile's section structure. A grep pins this down:
 
 ```bash
 grep -oE '\b(stable_sections|channel_config|spec_hash|profile_name|intent_rules|schema_version|root_hint)\b' \
@@ -150,103 +177,113 @@ grep -oE '\b(stable_sections|channel_config|spec_hash|profile_name|intent_rules|
 # 0
 ```
 
-- 结构字段（`stable_sections`、`channel_config`、`spec_hash`、`profile_name`、`intent_rules`、
-  `schema_version`、根口令 `root_hint`）：**0 次**，注释与文档里也不出现。
-- 唯一一处直接读 Profile：`ledger.py` 的 `profile.get('tools')`，**1 次**，理由见第七节。
-- 池中之物：`merged_providers` 是账本字段（`decisions.mount`），不是 Profile 字段，
-  用词边界 grep 不会误判。
+- Structural fields (`stable_sections`, `channel_config`, `spec_hash`, `profile_name`,
+  `intent_rules`, `schema_version`, the `root_hint` root token): **0 hits** in the source
+  directory, and they do not appear in comments or docs either.
+- The same grep over the whole package (including `tests/`) yields 45 hits, **all in tests**:
+  `conftest.py` builds Profile fixtures, `test_no_profile_fields.py` is the guard assertion itself,
+  and `test_mount.py` / `test_scene.py` carry input data. The source directory is still 0.
+- The one place a Profile key is read directly: `profile.get('tools')` in `ledger.py`, **once**;
+  the reason is in section 7.
+- A near miss: `merged_providers` is a ledger field (`decisions.mount`), not a Profile field, so the
+  word-boundary grep does not misjudge it.
 
-这条不是靠人记着的：`tests/test_no_profile_fields.py` 把它变成了 CI 断言，另外还锁住了
-「不许写死 `/Users/...`」与「代码文件不许出现反引号」两条仓库规矩。
+This is not left to human memory: `tests/test_no_profile_fields.py` turns it into an assertion, and
+also locks down three repo rules — no hardcoded `/Users/...`, no backticks in code files, and no
+second local implementation of an adapter helper.
 
-## 六、与另两个宿主的实质差异
+## 6. How it really differs from the other two hosts
 
-| 维度 | DSH（`runtime/`） | Claude（`runtime/claude/`） | AgentScope（本包） |
+| Dimension | DSH (`runtime/dsh`) | Claude (`runtime/claude`) | AgentScope (this package) |
 | --- | --- | --- | --- |
-| systemPrompt | 分段注册 `section()` | 单个整段字符串 | 单个整段字符串（`Agent.system_prompt`） |
-| MCP 挂载 | `ctx.tools.register` | `options.mcpServers` | `MCPClient` + `StdioMCPConfig` / `HttpMCPConfig` |
-| 工具注册 | 内核 | SDK 自己挂 | `Toolkit.add_tool(MCPTool)`（**协程**，忘了 await 就是静默 0 个工具） |
-| 工具命名 | `mcp__server__tool` | 同 | 同，**实测逐字一致**，白名单零翻译 |
-| 白名单落点 | 四层（tools 置空 / deniedTools / allowedTools / canUseTool） | 四层（同上，宿主形态不同） | 三层（`enable_tools` / `PermissionContext.allow_rules` / 显式闸门） |
-| 默认拒绝 | 是 | 是 | 是：`PermissionMode.DONT_ASK` + 只给白名单放行 |
-| 入参改写点 | `selectArguments` | `canUseTool`（拿到的入参是副本，改不动调用） | `ToolMiddlewareBase.on_tool_call`（可以改，但**校验发生在它之前**） |
-| 结果形态 | 普通对象 | `tool_result` | `ToolChunk.content` 块列表；`tool_result.output` 块列表（嵌套更深一层）；取文本由 SDK 统一 |
-| 成败判据 | 返回体 | 返回体 | **不能看 `state`**：最终 chunk 的 `state` 仍是 `running`，块里才是 `success` |
-| Skill 正文 | 注入稳定段 | 注入整段 | 注入整段（AgentScope 另有原生 skill 机制，未采用：用了第三个宿主行为就与另两个不同） |
-| LLM | 内核自带 | SDK 内置 | **必须由调用方注入**，无凭据即无对话 |
+| systemPrompt | registered in sections via `section()` | one whole string | one whole string (`Agent.system_prompt`) |
+| MCP wiring | `ctx.tools.register` | `options.mcpServers` | `MCPClient` + `StdioMCPConfig` / `HttpMCPConfig` |
+| Tool registration | kernel | SDK mounts them itself | `Toolkit.add_tool(MCPTool)` (**a coroutine**; forget to await it and you silently get 0 tools) |
+| Tool naming | `mcp__server__tool` | same | same, **measured byte-for-byte identical**, zero allowlist translation |
+| Where the allowlist lands | four layers | four layers (different host shape) | three layers (`enable_tools` / `PermissionContext.allow_rules` / explicit gate) |
+| Default deny | yes | yes | yes: `PermissionMode.DONT_ASK` plus allow rules for the allowlist only |
+| Argument rewrite point | `selectArguments` | `canUseTool` (the args are a copy, so the call cannot be changed) | `ToolMiddlewareBase.on_tool_call` (can change them, but **validation runs before it**) |
+| Result shape | plain object | `tool_result` | `ToolChunk.content` block list; `tool_result.output` block list (one level deeper) |
+| Success criterion | response body | response body | **`state` cannot be trusted**: on the final chunk `is_last` is true while `state` is still `running`; `state` inside the block is `success` |
+| Skill bodies | injected into a stable section | injected whole | injected whole (AgentScope has a native skill mechanism; not used, because using it would make the third host behave differently from the other two) |
+| LLM | built into the kernel | built into the SDK | **must be injected by the caller**; no credentials, no conversation |
+| Scene memory | built into the host | `scene-tracker.js` | `scene_tracker.py` (resolution in the SDK, bookkeeping here) |
 
-四条「中间表示真的中立」的证据：
+Tool naming is the hard evidence that the intermediate representation is neutral:
+`allowed_tools_by_server()` groups the allowlist by server name in 8 lines, translating not a single
+character. Endpoint aggregation, server-name sanitisation, path anchoring and the minimal env set are
+likewise done in the SDK; the adapter only moves fields around.
 
-1. 工具命名约定逐字相同，`allowedTools` 直接就是 AgentScope 的白名单（8 行接线）；
-2. 接入点聚合、服务名清洗、路径锚定、环境最小集全部在 SDK 里完成，适配器只搬运字段；
-3. 系统提示词一行不改，`plan.systemPrompt` 原样交给 `Agent.system_prompt`；
-4. 判据同源：120 条契约用例里的 `specHash`、`allowedTools`、`toolArguments`、`systemPrompt` 在
-   三个宿主里都来自同一份 `build_mount_plan`。
+## 7. Where the intermediate representation does not reach
 
-## 七、中间表示没有覆盖的地方（本轮最重要的产出）
+1. **The ledger needs each tool's `constraints` and `authz`, and `MountPlan` does not carry them.**
+   Audit has to answer "which metric definition did this turn use", and `tools_supplied` needs
+   `constraints` (including measures, require_source_uri) and `authz` (scope, readonly). `MountPlan`
+   has only tool names and default arguments, so every host has to go back and read the Profile.
+   `runtime/claude/src/runtime.js` reads `profile.tools` directly too, which makes this a shared gap
+   rather than this host cutting corners. That is why `ledger.py` here keeps that one read.
 
-1. **账本要每个工具的 constraints 与 authz，`MountPlan` 没带。**
-   审计要回答「这轮用的是哪份口径」，而 `tools_supplied` 需要 `constraints`（含 measures、
-   require_source_uri）与 `authz`（scope、readonly）。`MountPlan` 只有工具名与默认参数，
-   于是每个宿主都得回头读 Profile。`runtime/claude/src/runtime.js` 同样直接读 `profile.tools`，
-   说明这是**共性缺口**而不是本宿主偷懒。
-   建议：`MountPlan` 增 `toolBindings: {toolName: {constraints, authz}}`，删除适配器里那 1 处读取。
+2. **Argument rewriting has no common landing point, so host differences become behaviour differences.**
+   DSH does it in `selectArguments`, Claude in `canUseTool`, this package in `on_tool_call` — three
+   different moments. AgentScope is the strictest: the Agent validates against `inputSchema` before
+   the call and, on a missing required key, produces an error `tool_result` straight away, so the
+   middleware never runs. This package therefore does one extra step — strip from `required` the keys
+   the scene has already fixed (`effective_input_schema`) — which means the same Profile yields a
+   different required-key set on each of the three hosts.
 
-2. **入参改写没有共同落点，宿主差异会变成行为差异。**（默认参数视图已由 SDK 承担）
-   DSH 在 `selectArguments`、Claude 在 `canUseTool`、AgentScope 在 `on_tool_call`，三者时机
-   不同。AgentScope 尤其严格：Agent 在调用前按 `inputSchema` 校验，缺必填项时直接产出
-   `state=error` 的 `tool_result`，中间件根本不执行。本包因此多了一步「把已由场景固定的
-   必填项从 `required` 里摘掉」，而这一步在另两个宿主里不需要——同一份 Profile 在三个宿主上
-   的**必填项集合**因此不同。
-   建议：SDK 提供 `effectiveInputSchema(schema, defaults)` 并写进契约用例，让三个宿主用同一
-   个判据；同时把 `on_tool_call` 式的入参改写抽成 `applyCallArguments(tool, args, plan, task)`。
+3. **Evidence-address extraction is not unified yet.** Text extraction is
+   (`extract_tool_result_text`), leaving `results.py` here with only message walking and the
+   minimal `scheme://` criterion; the Claude side still has an equivalent implementation of its own.
 
-3. **结果形态取文本（本轮已修）与证据地址提取（尚未）。**
-   取文本已下沉为 SDK 的 `extractToolResultText`：三种宿主形态（DSH 的 `{text}`、Claude 的
-   `content` 块数组、AgentScope 的 `ToolChunk.content` 与 `tool_result.output`）由同一份实现
-   处理，`results.py` 从 110 行降到 76 行，只剩消息结构遍历与证据提取。仍未统一的只剩证据地址
-   的提取规则（`scheme://` 最小判据），目前 Claude 侧还有一份等价实现——建议下一轮下沉为
-   `extractSourceUris`。
+4. **`MountPlan` keeps no trace of Provider merging.** The Claude host's ledger has `mergedProviders`,
+   while the mount plan aggregates by endpoint and no longer retains merge relationships. This package's
+   `decisions.mount.merged_providers` is always an empty array — honestly empty, not invented completeness.
 
-4. **`MountPlan` 没有「Provider 合并痕迹」，账本的 `merged_providers` 只能如实落空。**
-   `runtime/claude` 的账本里有 `mergedProviders`，SDK 的接入计划按接入端点聚合，不再保留
-   Provider 合并关系。本包的 `decisions.mount.merged_providers` 恒为空数组——如实落空，
-   而不是编造一个看起来完整的值。若账本确实需要这一项，应进 `MountPlan`。
+## 8. Why no real LLM was run
 
-## 八、为什么没跑真实 LLM
+There are no model credentials at hand, and what this round had to prove is the chain, not model
+capability:
 
-手上没有任何模型凭据，而本轮要证的是链路不是模型能力：
+- The Profile was fetched, the mount plan computed correctly, MCP connected, tools actually called,
+  and the `source_uri` in the results actually made it back into the next turn's context — none of
+  that depends on which model is used.
+- Validating only "tool registration succeeded" would miss three things: the Agent really emitting a
+  `tool_call`, tool results entering the context, and the evidence being readable. So the demo drives
+  the whole turn with an 85-line `ScriptedChatModel` (a `ChatModelBase` subclass): the first round
+  emits one tool call, the second round repeats the evidence addresses from the tool results.
 
-- Profile 取到了、接入计划算对了、MCP 连上了、工具被真正调用、结果里的 `source_uri` 真回到
-  下一轮上下文——这些与「用哪个模型」无关；
-- 若只验证「工具注册成功」，就漏掉了三件事：Agent 真的发出 `tool_call`、工具结果真的进入
-  上下文、证据真的能被读到。因此演示用一个 85 行的 `ScriptedChatModel`（`ChatModelBase` 子类）
-  把整轮跑完：第一轮发一次工具调用，第二轮把工具结果里的证据地址复述出来。
+It is a **test double, not a capability claim**: it does not reason or generalise, it follows a
+script. To use a real model, the only change is swapping `ScriptedChatModel` for any `ChatModelBase`
+implementation; the rest of the runtime stays as is.
 
-它是**测试替身，不是能力声明**：不推理、不泛化，只按剧本走。接真实模型时唯一要改的是
-把 `ScriptedChatModel` 换成任一 `ChatModelBase` 实现，运行时的其余部分不动。
+## 9. AgentScope 2.0.13 pitfalls (all measured)
 
-## 九、AgentScope 2.0.13 的坑（全部实测，文档里没有）
-
-1. **文档站是 v1.0，接口差一整代**：`StdIOStatefulClient` / `HttpStatefulClient` 在 PyPI 的
-   2.0.13 里不存在，导出只有 `MCPClient` / `StdioMCPConfig` / `HttpMCPConfig`。
-2. **`Toolkit.add_tool` 与 `Toolkit.get_tool` 都是协程**。同步调用不报错，只产生
-   「coroutine was never awaited」告警，结果是工具一个都没注册上。
-3. **`list_tools` 给全名，`get_tool` 要裸名**：`mcp__server__tool` 与 `tool` 的不对称。
-   裸名怎么从全名推出来（取最后一个双下划线之后，兼容撞名端点的四段名）已收进 SDK 的
-   `isToolAllowed`，本包只调它、不再自己维护一套切分规则。
-4. **`ToolChunk.content` 是块列表**：当字符串取得到 0 长度。取文本要遍历、只取 `type` 为
-   `text` 的项；`tool_result` 块的文本又嵌在 `output` 里。这块已收进 SDK 的
-   `extractToolResultText`——三个宿主各踩过一次，说明它不是宿主知识。
-5. **`state` 不可信**：最终 chunk 的 `state` 仍是 `running`；块里的 `state` 才是 `success`。
-6. **`enable_tools` 只影响 `list_tools`，拦不住 `get_tool`**：被过滤的名字仍能从完整缓存里解析。
-   它不是安全边界，本包因此额外保留一道 `assert_tool_allowed`；判定本身调 SDK 的
-   `isToolAllowed`，拒绝原因逐字透传——文案也是契约，宿主再拼一遍就会出现两种说法。
-7. **Agent 校验在调用之前**：缺必填项直接产出 error 结果，中间件没有执行机会（见第七节第 2 条）。
-8. **自建模型必须挂 `formatter`**：Agent 会读 `model.formatter.supported_input_media_types`，
-   没有就 `AttributeError`。
-9. **MCP 工具必须给权限规则**：不给就是「等待授权」，无人值守的运行时里等于挂起。
-   本包用 `PermissionMode.DONT_ASK` + 白名单 allow 规则，把「等确认」变成「默认拒绝」。
-10. **`Toolkit.add_tool` 之外的私有字段**：`MCPClient.get_tool` 不接收 `middlewares`，
-    要给工具挂入参中间件只能写 `tool._middlewares`。这是本包唯一触碰私有 API 的地方，
-    README 与 `runtime.py` 的注释里都标注了，公开 API 支持后应替换。
+1. **The docs site is v1.0, a whole generation off**: `StdIOStatefulClient` / `HttpStatefulClient` do
+   not exist in the PyPI 2.0.13 package; `agentscope.mcp` exports only `MCPClient`, `StdioMCPConfig`
+   and `HttpMCPConfig`.
+2. **`Toolkit.add_tool` and `Toolkit.get_tool` are both coroutines.** Calling them synchronously
+   raises nothing; it emits a "coroutine was never awaited" warning and you end up with zero tools
+   registered.
+3. **`list_tools` gives full names, `get_tool` wants bare names**: the `mcp__server__tool` versus `tool`
+   asymmetry. Only scanning back to the last double underscore handles four-segment names from colliding
+   endpoints (`mcp__a_b__cafa3589__tool_b`); the splitting rule lives in the SDK's `isToolAllowed`.
+4. **`ToolChunk.content` is a block list** (`List[TextBlock | DataBlock]`): treating it as a string
+   yields a zero-length result. Text extraction must walk it and take only `type == 'text'` entries; a
+   `tool_result` block's text is nested deeper in `output`. This now lives in `extractToolResultText`.
+5. **`state` cannot be trusted**: on the final chunk `is_last` is true while `state` is still
+   `running`; the `state` on the block is the real `success`.
+6. **`enable_tools` only affects `list_tools`, it cannot stop `get_tool`**: a filtered name still resolves
+   from the full cache. It is not a security boundary, hence the extra `assert_tool_allowed`; the decision
+   calls the SDK's `isToolAllowed` and passes the reason through verbatim, so host and SDK never disagree.
+7. **Agent validation happens before the call**: a missing required key produces an error result with
+   no chance for the middleware to run (see section 7, item 2).
+8. **A self-built model must carry a `formatter`**: during the prepend stage the Agent reads
+   `model.formatter.supported_input_media_types`, and without it you get an `AttributeError`.
+9. **MCP tools must be given permission rules**: without them the call becomes "waiting for
+   authorisation", which in an unattended runtime means hanging. This package uses
+   `PermissionMode.DONT_ASK` plus allowlist allow rules, turning "waiting for confirmation" into
+   "denied by default".
+10. **A private field outside `Toolkit.add_tool`**: `MCPClient.get_tool` does not accept
+    `middlewares`, so attaching an argument middleware to a tool means writing `tool._middlewares`.
+    This is the only place the package touches private API; `attach_middleware` in `runtime.py` and
+    its docstring both flag it, and it should be replaced once public API supports it.

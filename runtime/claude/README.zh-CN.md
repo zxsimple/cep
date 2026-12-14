@@ -1,4 +1,4 @@
-# CEP Claude Runtime（runtime-claude）
+# CEP Claude Runtime（runtime/claude）
 
 [English](README.md) | **中文**
 
@@ -7,15 +7,15 @@
 - 包名：`@cep/cep-runtime-claude`
 - 实测安装版本：`@anthropic-ai/claude-agent-sdk@0.3.337`（`node_modules` 内实际版本，非声明值）
 - Node：>= 20（本机实测 v24.22.3）
-- 依赖形态：**有 pnpm 依赖**（与同仓库零依赖的 `runtime/` 不同）
+- 依赖形态：**有 pnpm 依赖**（与同仓库零依赖的 `runtime/dsh/` 不同）
 
 ---
 
-## 一、这个 Runtime 与 `runtime/`（DSH）的区别
+## 一、这个 Runtime 与 `runtime/dsh/`（DSH）的区别
 
 两套 Runtime 并列存在，不是替换关系。
 
-| 维度 | `runtime/`（DSH 宿主） | `runtime/claude/`（本包） |
+| 维度 | `runtime/dsh/`（DSH 宿主） | `runtime/claude/`（本包） |
 | --- | --- | --- |
 | 宿主 | DeepSeek Harness 内核 | Claude Agent SDK 自带 CLI 子进程 |
 | 依赖 | 零依赖，`node` 直接跑 | `pnpm install` 装 `@anthropic-ai/claude-agent-sdk` |
@@ -37,7 +37,7 @@
 cd runtime/claude
 node /path/to/pnpm.mjs install
 
-# 2. 跑测试（38 条，node:test，不需要真实 CEP，也不起 CLI）
+# 2. 跑测试（47 条，node:test，不需要真实 CEP，也不起 CLI）
 make claude-test          # 等价：node --test test/*.test.mjs
 
 # 3. 跑演示（五阶段；阶段 4 需要真实凭据，见第三节）
@@ -131,11 +131,30 @@ export ANTHROPIC_AUTH_TOKEN=...        # 或 ANTHROPIC_API_KEY
 - **`settingSources: []`**：不加载宿主用户的 `~/.claude`、项目 `.claude` 设置。那些设置里可能有 hooks、额外 MCP server、`CLAUDE.md`——任何一项都会绕过白名单。**白名单只在「没有别的来源再加工具」时才是白名单。**
 - **Provider 进程不下发宿主凭据**：MCP 子进程的 `env` 只含 `PATH`、`HOME`、Profile 声明的 `env` 与运行时注入的 `providerEnv`。`ANTHROPIC_*` 一律不透传——Provider 是只读数据源，不需要模型凭据，给了等于把数据源接进计费账户。
 
-关于第 4 层的一个已知细节：SDK 会提示 `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED`，因为 `allowedTools` 里已列出的工具会在回调之前被自动放行。这是预期行为——第 3 层负责「已声明的能用」，第 4 层负责「没声明的一律不行」。要让**每一次**调用都过回调，需要改用 `PreToolUse` hook，这一点列在第八节「还缺什么」里。
+关于第 4 层的一个已知细节：SDK 会提示 `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED`，因为 `allowedTools` 里已列出的工具会在回调之前被自动放行。这是预期行为——第 3 层负责「已声明的能用」，第 4 层负责「没声明的一律不行」。要让**每一次**调用都过回调，需要改用 `PreToolUse` hook，这一点列在第九节「还缺什么」里。
 
 ---
 
-## 五、能力供给：按接入端点聚合，不是按工具
+## 五、场景解析：命中即采用，零命中沿用上一次
+
+每轮执行前都用本轮任务文本解析一次场景：命中规则即用；零命中沿用上一次；若解析出别的场景且本地缓存里有该场景的 Profile 就切换过去，取不到则告警并保持当前场景。
+
+四种结局，以及账本里 `resolved_by` 记什么：
+
+| 情形 | 行为 | `resolved_by` |
+| --- | --- | --- |
+| 任务文本命中意图规则 | 采用命中的场景 | `intent_rules` |
+| 零命中，本会话有上一次场景 | 沿用上一次（日志写明是沿用） | `agent_default` |
+| 零命中、无记忆、有配置兜底场景 | 采用配置场景 | `agent_default` |
+| 零命中、无记忆、无配置场景 | 抛 `SceneUnresolvedError`，不许拿空场景静默跑 | — |
+
+切场景不静默重挂。切一次等于换掉 system prompt、工具白名单与权限，代价大且可能失败；取不到目标场景的 Profile（CEP 只编译了当前场景、本地也没有缓存）时，本运行时告警并保持当前场景，这一轮账本记**实际**口径——`resolved_by` 是 `agent_default`（沿用），不是 `intent_rules`（命中）。静默重挂会让人以为换了场景、实际还在用旧口径。
+
+实现：`src/scene-tracker.js`（87 行）只有一个变量记「本会话上一次成功解析的场景」加上日志；归一化、纯匹配、择优顺序与四种结局都在 SDK 里，本包只持有记忆。测试：`test/scene-resolution.test.mjs` 6 条（命中规则、零命中沿用、无记忆且无默认场景、同一运行时连续两轮、命中但无缓存告警保持、命中且有缓存切换）。
+
+---
+
+## 六、能力供给：按接入端点聚合，不是按工具
 
 需求一的核心是「不代取数据」。`channel_config` 是给宿主看的接入说明，不是 CEP 的取数端点。
 
@@ -174,12 +193,12 @@ export ANTHROPIC_AUTH_TOKEN=...        # 或 ANTHROPIC_API_KEY
 - `transport: stdio` → `{ type:'stdio', command, args, env }`；`transport: http` → `{ type:'http', url }`。
 - `command: node` 换成 `process.execPath`：Profile 是跨机器产物，`node` 表示「用宿主自己的运行时」，而宿主的 `PATH` 里通常没有 node。
 - 参数里的相对路径按 `root_hint` 就近锚定成绝对路径。子进程工作目录不由本运行时决定，靠工作目录去碰运气会得到「MCP 连上了但工具全空」这种极难归因的症状。
-- `channel=skill` / `channel=cli` 的工具**不进** `mcpServers`，只解析成绝对路径 / 命令交给宿主，见第六节。
+- `channel=skill` / `channel=cli` 的工具**不进** `mcpServers`，只解析成绝对路径 / 命令交给宿主，见第七节。
 - `channel=http` 的工具登记为调试通道、不挂载：它对应 `POST /v1/providers/{id}/read`，需求一明确它保留为本地 fixtures 的调试通道，不再是主链路。
 
 ---
 
-## 六、Skill 与 CLI 通道的处理
+## 七、Skill 与 CLI 通道的处理
 
 | 通道 | 本 Runtime 的处置 | 是否代取数据 |
 | --- | --- | --- |
@@ -192,26 +211,29 @@ Skill 通道当前只做「解析 + 报告」，不假装挂载。原因写清�
 
 ---
 
-## 七、代码结构
+## 八、代码结构
 
 ```
 runtime/claude/
   package.json
-  src/
-    index.js              公开门面（唯一对外入口）
-    paths.js              根目录推导、root_hint 解析、时间格式
-    profile-client.js     拉 Profile：ETag/304、内存+磁盘缓存、离线回落、版本拒绝
-    system-prompt.js      稳定段 → system prompt；口径常量 → 附加段
-    mcp-mount.js          channel_config → mcpServers / 白名单 / 四层防御
-    manifest-ledger.js    本地 JSONL 账本（字段与 CEP Manifest 一致）
-    runtime.js            mount / runTurn / checkDecoupled / 失败归类
+  src/                          1,764 行 / 9 个 .js
+    runtime.js                    641  mount / runTurn / checkDecoupled / 失败归类
+    mcp-mount.js                  412  channel_config → mcpServers / 白名单 / 四层防御
+    profile-client.js             219  拉 Profile：ETag/304、内存+磁盘缓存、离线回落、版本拒绝
+    manifest-ledger.js            127  本地 JSONL 账本（字段与 CEP Manifest 一致）
+    scene-tracker.js               87  场景记忆（一个变量记上一次解析出的场景）+ 日志
+    index.js                       87  公开门面（唯一对外入口）
+    paths.js                       80  根目录推导、root_hint 解析、时间格式
+    sdk.js                         57  本运行时对 sdk/cep-sdk-ts 的唯一依赖面
+    system-prompt.js               54  稳定段 → system prompt；口径常量 → 附加段
   scripts/
-    demo.mjs              五阶段演示案例
-  test/
-    profile-mount.test.mjs    16 条：拉取、缓存、离线、版本、聚合、白名单、确定性、通道边界（撞名、Skill 来源、cli 可见性）
-    runtime-ledger.test.mjs   11 条：四层防御、失败归类、账本格式、解耦自检、中断
-    public-facade.test.mjs     3 条：公共门面能被加载、核心导出齐全、经门面真能构建挂载计划
-    message-summary.test.mjs   8 条：演示摘要不许说谎（正文全文输出、长度不误算、真空结果如实、单行不换行）
+    demo.mjs                          五阶段演示案例
+  test/                          5 个文件 / 47 条
+    profile-mount.test.mjs         19 条：拉取、缓存、离线、版本、聚合、白名单、确定性、通道边界（撞名、Skill 来源、cli 可见性）
+    runtime-ledger.test.mjs        11 条：四层防御、失败归类、账本格式、解耦自检、中断
+    message-summary.test.mjs        8 条：演示摘要不许说谎（正文全文输出、长度不误算、真空结果如实、单行不换行）
+    scene-resolution.test.mjs       6 条：命中规则、零命中沿用、无记忆且无默认场景、同一运行时连续两轮、命中但无缓存告警保持、命中且有缓存切换
+    public-facade.test.mjs          3 条：公共门面能被加载、核心导出齐全、经门面真能构建挂载计划
   README.md
 ```
 
@@ -230,7 +252,7 @@ runtime/claude/
 
 ---
 
-## 八、还缺什么（如实记录）
+## 九、还缺什么（如实记录）
 
 1. **真实对话未验证**。本机无凭据，端到端只到 `system/init` 与 MCP `connected`。补全凭据后应重跑 `make claude-demo` 并确认阶段 4 产出了真实结果。
 2. **每次工具调用都过闸需要 `PreToolUse` hook**。当前 `allowedTools` 会遮蔽 `canUseTool`（SDK 已提示），第 4 层实际只兜底「未声明」的工具。要做到「连已声明的调用也逐次审计」，应改用 hook 并把每次判定写进账本。

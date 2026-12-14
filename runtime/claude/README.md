@@ -7,22 +7,22 @@ A CEP Agent runtime built on the **Claude Agent SDK**. It fetches a scene Profil
 - Package name: `@cep/cep-runtime-claude`
 - Installed version measured locally: `@anthropic-ai/claude-agent-sdk@0.3.337` (the version actually inside `node_modules`, not the declared value)
 - Node: >= 20 (v24.22.3 measured on this machine)
-- Dependency shape: **has pnpm dependencies** (unlike the zero-dependency `runtime/` in the same repo)
+- Dependency shape: **has pnpm dependencies** (unlike the zero-dependency `runtime/dsh/` in the same repo)
 
 ---
 
-## 1. How this runtime differs from `runtime/` (DSH)
+## 1. How this runtime differs from `runtime/dsh/` (DSH)
 
 The two runtimes exist side by side; neither replaces the other.
 
-| Dimension | `runtime/` (DSH host) | `runtime/claude/` (this package) |
+| Dimension | `runtime/dsh/` (DSH host) | `runtime/claude/` (this package) |
 | --- | --- | --- |
 | Host | DeepSeek Harness kernel | The CLI subprocess shipped with the Claude Agent SDK |
 | Dependencies | Zero dependencies, `node` runs it directly | `pnpm install` pulls in `@anthropic-ai/claude-agent-sdk` |
 | Profile contract | `GET /v1/profiles/{scene}` | **The same contract, field for field** |
 | Tool ingest | The host's own MCP client | The SDK's `options.mcpServers` |
 | Ledger fields | CEP Manifest | **The same set of fields** (can be batched back directly) |
-| Code relationship | — | **Deliberately does not import `runtime/`** |
+| Code relationship | — | **Deliberately does not import `runtime/dsh/`** |
 
 **The same tool ingest mechanism** refers to the same **design**: both treat `channel_config` as the statement of how to connect, both anchor relative paths to absolute local paths via `root_hint`, both connect straight to the Provider with the host's native MCP client, and neither fetches data through the CEP proxy.
 
@@ -37,7 +37,7 @@ The two runtimes exist side by side; neither replaces the other.
 cd runtime/claude
 node /path/to/pnpm.mjs install
 
-# 2. Run the tests (38 cases, node:test; no real CEP, no CLI started)
+# 2. Run the tests (47 cases, node:test; no real CEP, no CLI started)
 make claude-test          # equivalent: node --test test/*.test.mjs
 
 # 3. Run the demo (five stages; stage 4 needs real credentials, see section 3)
@@ -131,11 +131,30 @@ Two more settings are easy to overlook but belong to the boundary just as much:
 - **`settingSources: []`**: does not load the host user's `~/.claude` or the project `.claude` settings. Those settings may contain hooks, extra MCP servers, `CLAUDE.md` — any one of which would bypass the allowlist. **An allowlist is only an allowlist when no other source can add tools.**
 - **Host credentials are not passed to Provider processes**: the MCP subprocess's `env` holds only `PATH`, `HOME`, the `env` declared by the Profile, and the runtime-injected `providerEnv`. `ANTHROPIC_*` is never passed through — a Provider is a read-only data source and does not need model credentials; giving it one would wire the data source into a billing account.
 
-One known detail about layer 4: the SDK reports `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED`, because tools already listed in `allowedTools` are auto-allowed before the callback. This is expected — layer 3 covers declared-tools-work, layer 4 covers anything-undeclared-is-forbidden. Making **every** call go through the callback requires switching to a `PreToolUse` hook; that is listed in section 8 under what is still missing.
+One known detail about layer 4: the SDK reports `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED`, because tools already listed in `allowedTools` are auto-allowed before the callback. This is expected — layer 3 covers declared-tools-work, layer 4 covers anything-undeclared-is-forbidden. Making **every** call go through the callback requires switching to a `PreToolUse` hook; that is listed in section 9 under what is still missing.
 
 ---
 
-## 5. Capability supply: aggregate by ingest endpoint, not by tool
+## 5. Scene resolution: hit takes it, zero hits reuse the last one
+
+Every turn resolves the scene from this turn's task text before executing: a rule hit is used as-is; zero hits reuse the previous scene; if a different scene is resolved and the local cache holds that scene's Profile, it switches over — and if it cannot be obtained, it warns and keeps the current scene.
+
+The four outcomes, and what the ledger records as `resolved_by`:
+
+| Situation | Behaviour | `resolved_by` |
+| --- | --- | --- |
+| The task text hits an intent rule | Use the hit scene | `intent_rules` |
+| Zero hits, this session already has a last scene | Reuse the last one (and say so in the log) | `agent_default` |
+| Zero hits, no memory, a configured default scene | Use the configured scene | `agent_default` |
+| Zero hits, no memory, no configured scene | Throw `SceneUnresolvedError` — never run silently on an empty scene | — |
+
+Scene switching does not remount silently. Switching a scene replaces the system prompt, the tool allowlist and the permissions; it costs a lot and can fail. When the target scene's Profile cannot be obtained (CEP only compiled the current scene, and nothing is cached locally), this runtime warns and keeps the current scene, and this turn's ledger records the **actual** scene in force — `resolved_by` is `agent_default` (reused), not `intent_rules` (hit). A silent remount would leave the user thinking the scene changed while the old constants are still in force.
+
+Implementation: `src/scene-tracker.js` (87 lines) holds one variable for "the last scene this session resolved successfully" plus logging; normalisation, pure matching, the precedence order and the four outcomes all live in the SDK — this package only keeps the memory. Tests: `test/scene-resolution.test.mjs` (6 cases: intent-rule hit, zero-hit reuse, unresolved with no memory, two consecutive turns on one runtime, hit-but-uncached warns and keeps, hit-and-cached switches).
+
+---
+
+## 6. Capability supply: aggregate by ingest endpoint, not by tool
 
 The core of requirement one is not fetching data on the agent's behalf. `channel_config` is the ingest description for the host, not a CEP data-fetch endpoint.
 
@@ -174,12 +193,12 @@ A few translation details:
 - `transport: stdio` → `{ type:'stdio', command, args, env }`; `transport: http` → `{ type:'http', url }`.
 - `command: node` becomes `process.execPath`: a Profile is a cross-machine artifact, `node` means use the host's own runtime, and the host's `PATH` usually has no node in it.
 - Relative paths in the arguments are anchored to absolute paths by `root_hint`. The subprocess working directory is not decided by this runtime; relying on the working directory yields symptoms like MCP-connected-but-all-tools-empty, which are extremely hard to attribute.
-- Tools with `channel=skill` / `channel=cli` do **not** go into `mcpServers`; they are only resolved into absolute paths / commands and handed to the host — see section 6.
+- Tools with `channel=skill` / `channel=cli` do **not** go into `mcpServers`; they are only resolved into absolute paths / commands and handed to the host — see section 7.
 - Tools with `channel=http` are registered as a debug channel and not mounted: it maps to `POST /v1/providers/{id}/read`, and requirement one makes clear it stays a debug channel for local fixtures, no longer the main path.
 
 ---
 
-## 6. Handling the Skill and CLI channels
+## 7. Handling the Skill and CLI channels
 
 | Channel | What this runtime does | Fetches data on the agent's behalf |
 | --- | --- | --- |
@@ -192,26 +211,29 @@ The Skill channel currently only does resolve-and-report, and does not pretend t
 
 ---
 
-## 7. Code structure
+## 8. Code structure
 
 ```
 runtime/claude/
   package.json
-  src/
-    index.js              public facade (the only outward entry)
-    paths.js              repo root derivation, root_hint resolution, time format
-    profile-client.js     fetch Profile: ETag/304, memory + disk cache, offline fallback, version rejection
-    system-prompt.js      stable section → system prompt; metric constants → additional section
-    mcp-mount.js          channel_config → mcpServers / allowlist / four-layer defence
-    manifest-ledger.js    local JSONL ledger (fields identical to the CEP Manifest)
-    runtime.js            mount / runTurn / checkDecoupled / failure classification
+  src/                          1,764 lines across 9 .js files
+    runtime.js                    641  mount / runTurn / checkDecoupled / failure classification
+    mcp-mount.js                  412  channel_config → mcpServers / allowlist / four-layer defence
+    profile-client.js             219  fetch Profile: ETag/304, memory + disk cache, offline fallback, version rejection
+    manifest-ledger.js            127  local JSONL ledger (fields identical to the CEP Manifest)
+    scene-tracker.js               87  scene memory (one variable for the last resolved scene) + logging
+    index.js                       87  public facade (the only outward entry)
+    paths.js                       80  repo root derivation, root_hint resolution, time format
+    sdk.js                         57  this runtime's only import surface onto sdk/cep-sdk-ts
+    system-prompt.js               54  stable section → system prompt; metric constants → additional section
   scripts/
-    demo.mjs              five-stage demo case
-  test/
-    profile-mount.test.mjs    16 cases: fetch, cache, offline, version, aggregation, allowlist, determinism, channel boundaries (name collision, Skill source, cli visibility)
-    runtime-ledger.test.mjs   11 cases: four-layer defence, failure classification, ledger format, decoupling self-check, interruption
-    public-facade.test.mjs     3 cases: the public facade loads, the core exports are complete, a real mount plan can be built through the facade
-    message-summary.test.mjs   8 cases: the demo summary must not lie (full body output, length not miscounted, empty results reported as such, single lines not wrapped)
+    demo.mjs                          five-stage demo case
+  test/                          5 files, 47 cases
+    profile-mount.test.mjs         19 cases: fetch, cache, offline, version, aggregation, allowlist, determinism, channel boundaries (name collision, Skill source, cli visibility)
+    runtime-ledger.test.mjs        11 cases: four-layer defence, failure classification, ledger format, decoupling self-check, interruption
+    message-summary.test.mjs        8 cases: the demo summary must not lie (full body output, length not miscounted, empty results reported as such, single lines not wrapped)
+    scene-resolution.test.mjs       6 cases: intent-rule hit, zero-hit reuse, unresolved with no memory, two consecutive turns on one runtime, hit-but-uncached warns and keeps, hit-and-cached switches
+    public-facade.test.mjs          3 cases: the public facade loads, the core exports are complete, a real mount plan can be built through the facade
   README.md
 ```
 
@@ -230,7 +252,7 @@ If the first assertion were enough, it would amount to self-certification: there
 
 ---
 
-## 8. What is still missing (recorded as it stands)
+## 9. What is still missing (recorded as it stands)
 
 1. **Real conversation is unverified.** No credentials on this machine; end to end goes only as far as `system/init` and MCP `connected`. After supplying credentials, rerun `make claude-demo` and confirm stage 4 produced a real result.
 2. **Gating every tool call needs a `PreToolUse` hook.** Currently `allowedTools` shadows `canUseTool` (the SDK warns about it), so layer 4 effectively only catches undeclared tools. To audit even declared calls one by one, switch to a hook and write each decision into the ledger.
