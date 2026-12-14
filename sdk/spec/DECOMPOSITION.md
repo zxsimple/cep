@@ -6,15 +6,15 @@
 > 基线（不得破坏）：`make validate` 14 / `make test` 268 / `make runtime-test` 113 /
 > `make claude-test` 38，合计 419 条。两个 Runtime 的用例数守卫分别在
 > `runtime/scripts/run-tests.mjs`（CEP_MIN_TESTS，缺省 113）与
-> `runtime-claude/scripts/run-tests.mjs`（CEP_CLAUDE_MIN_TESTS，缺省 38）。
+> `runtime/claude/scripts/run-tests.mjs`（CEP_CLAUDE_MIN_TESTS，缺省 38）。
 
 ## 0. 结论摘要
 
 | 项 | 结论 |
 | --- | --- |
 | 分类（16 个指定文件） | CORE 11 个 / MIXED 4 个 / ADAPTER 0 个 |
-| 说明 | 现存两个 Runtime 都**没有**一个「纯接线」的适配器文件：接线被摊在 `runtime/src/index.js`（Cordis 插件体）与 `runtime-claude/src/runtime.js` + `mcp-mount.js` 的权限段里。另读到未在清单内的 `runtime-claude/src/index.js`（86 行），它是 re-export 门面，不是接线 |
-| 总行数 | `runtime/src` 6410 + `runtime-claude/src` 2736 = **9146**（与 docs/09 §11.1 的估算逐字一致） |
+| 说明 | 现存两个 Runtime 都**没有**一个「纯接线」的适配器文件：接线被摊在 `runtime/src/index.js`（Cordis 插件体）与 `runtime/claude/src/runtime.js` + `mcp-mount.js` 的权限段里。另读到未在清单内的 `runtime/claude/src/index.js`（86 行），它是 re-export 门面，不是接线 |
+| 总行数 | `runtime/src` 6410 + `runtime/claude/src` 2736 = **9146**（与 docs/09 §11.1 的估算逐字一致） |
 | 可下沉行数 | **7276 / 9146 = 79.6%** |
 | 语义分歧 | 13 行对照里 **10 行是同输入不同输出**（归并为 6 个必裁决点 D1~D6，见第二节），3 行是形态差异 |
 | 最该优先下沉 | ① ProfileClient + JSON 传输 ② constraints 三分类与入参过滤 ③ MountPlanner（端点聚合与命名） |
@@ -38,17 +38,17 @@
 | `runtime/src/capability.js` | 314 | CORE | `ensureToken`（204-287）的 scope 归一、过期前 60 秒主动刷新、刷新失败沿用旧票的降级。CEP 平台逻辑，与宿主无关 |
 | `runtime/src/manifest-ledger.js` | 599 | CORE | `buildManifestRecord`（252-347）、`contentDigest`/`canonicalJson`（180-211）、`postManifestBatch`（358-378）、`flushOnce` 的幂等与 3 次重试（491-550）。仅 `resolveCepHome` 的落盘根需参数化 |
 | `runtime/src/cep-client.js` | 591 | CORE | `createJsonTransport`（302-436，含「不可达 vs 业务错误」三段式分流）、`CepApiError` 十二码处置表（52-65）、`camelizeTopLevel`（203）。这是四条直连端点的唯一网络出口 |
-| `runtime-claude/src/runtime.js` | 775 | MIXED | 可下沉 ≈250 行：`summarizeMessage`/`extractToolResultText`/`inlineJson`（196-317，SDK 消息→摘要，但语义是「消息模型无关的摘要口径」）、`classifyTurnFailure`（115-173，环境不足 vs 运行错误）、`checkDecoupled`（669-722，解耦自检三条断言）、`describeRemedy`（759-766）。留适配器 ≈525 行：`createClaudeRuntime` 的 `mount`/`runTurn`（340-654，`query()`、`AbortController`、`queryOptions` 的 `mcpServers`/`tools`/`allowedTools`/`permissionMode`/`settingSources`）、`describeMount`、`RuntimeError` 等 |
-| `runtime-claude/src/mcp-mount.js` | 721 | MIXED | 可下沉 ≈400 行：`canonicalJson`/`shortFingerprint`/`endpointSignature`（97-169，端点指纹）、`resolveProviderKey`（182-200）、`buildMountPlan` 的分组与命名（349-524）、`findMissingAssets`（644-665）、`toServerConfig` 的中性部分（236-327，含 root_hint 锚定与 env 白名单口径）。留适配器 ≈321 行：`DEFAULT_DENIED_TOOLS`（64-81）、`buildPermissionOptions`/`canUseTool`（683-721）、`sanitizeServerName`（136-141，为 `mcp__server__tool` 服务）、`MountConfigError` 的宿主侧措辞 |
-| `runtime-claude/src/profile-client.js` | 577 | CORE | 与 DSH 版同构：`assertProfile`（149-223）、`stalenessOf`（388-399）、`fetchProfile`（455-564）。差异只有 `requestLog`（286-295）与自带的一份 `CepUnavailableError`/`CepApiError` 类 |
-| `runtime-claude/src/system-prompt.js` | 135 | CORE | `buildSystemPrompt`（32-53，稳定段→`## 段名` 正文）、`buildToolPolicySection`（71-117，工具+口径常量段）、`composeSystemPrompt`（129-135）。纯函数 |
-| `runtime-claude/src/manifest-ledger.js` | 299 | CORE | `buildManifestRecord`（126-242）、`contentDigest`（84-91）、`append`（279-291）。**缺 flush/postManifestBatch**，回传能力只在 DSH 那份里有（见第二节「账本字段与摘要」行） |
-| `runtime-claude/src/paths.js` | 143 | MIXED | 可下沉 ≈100 行：`isoWithOffset`（60-64）、`describeDuration`（71-80）、`resolveChannelPath`（126-143）与 `ROOT_HINTS` 的口径（44-49，去掉指向本仓库代码根的硬编码值）。留适配器 ≈43 行：`resolveClaudeHome`（96-111，`CEP_CLAUDE_HOME`/`claude-runtime` 子目录约定）、`RUNTIME_ROOT`/`CODE_ROOT` 常量（31-34） |
-| （清单外）`runtime-claude/src/index.js` | 86 | ADAPTER | 只有 export 语句组成的公共门面（28-86）。它随适配器一起重写，不含逻辑 |
+| `runtime/claude/src/runtime.js` | 775 | MIXED | 可下沉 ≈250 行：`summarizeMessage`/`extractToolResultText`/`inlineJson`（196-317，SDK 消息→摘要，但语义是「消息模型无关的摘要口径」）、`classifyTurnFailure`（115-173，环境不足 vs 运行错误）、`checkDecoupled`（669-722，解耦自检三条断言）、`describeRemedy`（759-766）。留适配器 ≈525 行：`createClaudeRuntime` 的 `mount`/`runTurn`（340-654，`query()`、`AbortController`、`queryOptions` 的 `mcpServers`/`tools`/`allowedTools`/`permissionMode`/`settingSources`）、`describeMount`、`RuntimeError` 等 |
+| `runtime/claude/src/mcp-mount.js` | 721 | MIXED | 可下沉 ≈400 行：`canonicalJson`/`shortFingerprint`/`endpointSignature`（97-169，端点指纹）、`resolveProviderKey`（182-200）、`buildMountPlan` 的分组与命名（349-524）、`findMissingAssets`（644-665）、`toServerConfig` 的中性部分（236-327，含 root_hint 锚定与 env 白名单口径）。留适配器 ≈321 行：`DEFAULT_DENIED_TOOLS`（64-81）、`buildPermissionOptions`/`canUseTool`（683-721）、`sanitizeServerName`（136-141，为 `mcp__server__tool` 服务）、`MountConfigError` 的宿主侧措辞 |
+| `runtime/claude/src/profile-client.js` | 577 | CORE | 与 DSH 版同构：`assertProfile`（149-223）、`stalenessOf`（388-399）、`fetchProfile`（455-564）。差异只有 `requestLog`（286-295）与自带的一份 `CepUnavailableError`/`CepApiError` 类 |
+| `runtime/claude/src/system-prompt.js` | 135 | CORE | `buildSystemPrompt`（32-53，稳定段→`## 段名` 正文）、`buildToolPolicySection`（71-117，工具+口径常量段）、`composeSystemPrompt`（129-135）。纯函数 |
+| `runtime/claude/src/manifest-ledger.js` | 299 | CORE | `buildManifestRecord`（126-242）、`contentDigest`（84-91）、`append`（279-291）。**缺 flush/postManifestBatch**，回传能力只在 DSH 那份里有（见第二节「账本字段与摘要」行） |
+| `runtime/claude/src/paths.js` | 143 | MIXED | 可下沉 ≈100 行：`isoWithOffset`（60-64）、`describeDuration`（71-80）、`resolveChannelPath`（126-143）与 `ROOT_HINTS` 的口径（44-49，去掉指向本仓库代码根的硬编码值）。留适配器 ≈43 行：`resolveClaudeHome`（96-111，`CEP_CLAUDE_HOME`/`claude-runtime` 子目录约定）、`RUNTIME_ROOT`/`CODE_ROOT` 常量（31-34） |
+| （清单外）`runtime/claude/src/index.js` | 86 | ADAPTER | 只有 export 语句组成的公共门面（28-86）。它随适配器一起重写，不含逻辑 |
 | **合计** | **9146** | | CORE 6026 / MIXED 3034（其中可下沉 1250）/ 纯适配器 86 |
 
-任务描述里写的 `runtime-claude/src/runtime.js` 707 行与实测不符：`wc -l` 为 775 行。
-`runtime/src` 6410 与 `runtime-claude/src` 2736 的目录合计与 docs/09 §11.1 的 9146 一致，
+任务描述里写的 `runtime/claude/src/runtime.js` 707 行与实测不符：`wc -l` 为 775 行。
+`runtime/src` 6410 与 `runtime/claude/src` 2736 的目录合计与 docs/09 §11.1 的 9146 一致，
 说明那一节的规模估算用的是同一套实测口径。
 
 ## 二、两端的等价逻辑对照
@@ -173,7 +173,7 @@ SDK 只能声明「这些端点要接」，不能声明「谁来关」。
 | 项 | 行数 |
 | --- | --- |
 | `runtime/src` 合计 | 6410 |
-| `runtime-claude/src` 合计 | 2736 |
+| `runtime/claude/src` 合计 | 2736 |
 | 两端合计 | 9146 |
 | 纯 CORE 文件（11 个） | 6026 |
 | MIXED 文件里可下沉部分 | 1250 |

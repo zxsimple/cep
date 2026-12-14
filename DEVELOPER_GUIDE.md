@@ -90,7 +90,7 @@ One-line mnemonic: **CEP decides what may be used, the Runtime decides how it co
 ### 1.4 What You Should Be Able to Do Afterwards
 
 1. Write a working minimal Runtime in 8 steps (section 3, with the runnable skeleton in `examples/minimal-agent/`);
-2. Understand why `runtime/` (DSH) and `runtime-claude/` (Claude Agent SDK) do not look alike, and which differences are **deliberate** (section 4);
+2. Understand why `runtime/` (DSH) and `runtime/claude/` (Claude Agent SDK) do not look alike, and which differences are **deliberate** (section 4);
 3. Have a checklist organized by question to work through item by item when wiring the third host (section 5).
 
 ---
@@ -448,7 +448,7 @@ On the DSH side the landing spot differs but the semantics are the same: on `age
     // DSH side: allowlist
     agent.ctx.tools.restrict({ allow: allowedToolNames })
 
-**How to verify**: probe with the name of a host built-in tool; it must be denied. Real output (from an actual run of the `runtime-claude` permission layer):
+**How to verify**: probe with the name of a host built-in tool; it must be denied. Real output (from an actual run of the `runtime/claude` permission layer):
 
     tools=[]  permissionMode=dontAsk
     disallowedTools=Bash,BashOutput,KillShell,Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,WebFetch,WebSearch,Task,Agent,TodoWrite,AskUserQuestion
@@ -665,7 +665,7 @@ This chapter is what distinguishes this document. Both Runtimes live in this rep
 
 ### 4.1 Item by Item
 
-| Dimension | `runtime/` (DSH host) | `runtime-claude/` (Claude Agent SDK) |
+| Dimension | `runtime/` (DSH host) | `runtime/claude/` (Claude Agent SDK) |
 | --- | --- | --- |
 | **Host** | The DeepSeek Harness core (a Cordis plugin) | The CLI subprocess that ships with the Claude Agent SDK |
 | **Integration** | Plugin: `export const inject = ['systemPrompt', 'tools']`, registration happens inside `apply(ctx, config)` | Library: `query({ options })`, every option supplied in one object |
@@ -677,9 +677,9 @@ This chapter is what distinguishes this document. Both Runtimes live in this rep
 | **What is shared** | — | **The contract only, never the code**: `profile-client`, `system-prompt`, `mcp-mount` and `manifest-ledger` are each written twice |
 | **Why nothing is shared** | — | One failing to install must not take the other down. With an extracted shared package, the two Runtimes would degrade from "independent verification" to "two shells around the same code", and the evidence that they are host-neutral would vanish; on top of that, changing A would casually break B |
 
-Neither Runtime's module passes the principal through to the Provider by itself: in the DSH subprocess log the principal is in fact the mcp-server's own default `sub:u-mcp@sf`, and on the Claude side, with no `providerEnv` injected, `servers[].env` contains only `PATH` and `HOME` (see the real output in §4.3). Whether the principal is sent is the caller's decision — `runtime-claude/scripts/demo.mjs` injects `CEP_BASE_URL` / `CEP_PRINCIPAL` / `CEP_SCOPES` explicitly through `providerEnv`. Keeping the identity boundary on the Provider side is the credential-level continuation of the principle "the Runtime does not fetch data on the model's behalf".
+Neither Runtime's module passes the principal through to the Provider by itself: in the DSH subprocess log the principal is in fact the mcp-server's own default `sub:u-mcp@sf`, and on the Claude side, with no `providerEnv` injected, `servers[].env` contains only `PATH` and `HOME` (see the real output in §4.3). Whether the principal is sent is the caller's decision — `runtime/claude/scripts/demo.mjs` injects `CEP_BASE_URL` / `CEP_PRINCIPAL` / `CEP_SCOPES` explicitly through `providerEnv`. Keeping the identity boundary on the Provider side is the credential-level continuation of the principle "the Runtime does not fetch data on the model's behalf".
 
-The difference in dependency shape deserves a paragraph of its own: `runtime/` has **zero dependencies** (runs under plain `node`), while `runtime-claude/` **has pnpm dependencies** (`@anthropic-ai/claude-agent-sdk@0.3.337`). With shared code, the zero-dependency one would be forced to carry the SDK's installation risk — that is the engineering reason for "no imports between them", not mere methodological fastidiousness.
+The difference in dependency shape deserves a paragraph of its own: `runtime/` has **zero dependencies** (runs under plain `node`), while `runtime/claude/` **has pnpm dependencies** (`@anthropic-ai/claude-agent-sdk@0.3.337`). With shared code, the zero-dependency one would be forced to carry the SDK's installation risk — that is the engineering reason for "no imports between them", not mere methodological fastidiousness.
 
 ### 4.2 The DSH Side: Key Skeleton + Real Output
 
@@ -731,7 +731,7 @@ The same Profile, fetched directly through DSH's `provider-client` (a real call,
       // consume messages: assistant / user(tool_result) / result / system(init)
     }
 
-Real output (building a mount plan from the `runtime-claude` module of this repository against a live Profile; no Anthropic credentials required):
+Real output (building a mount plan from the `runtime/claude` module of this repository against a live Profile; no Anthropic credentials required):
 
     profile source=network etag="sha256:d165121ea19e0c...
     servers={"metric_platform":{"type":"stdio","command":"…/node","args":["…/context-engineering-platform/mcp-server/src/server.js"],"env":{"PATH":"…","HOME":"…"}}}

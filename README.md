@@ -89,8 +89,8 @@ make client-verify   # TS client                31 passed (incl. tsc + drift che
 make runtime-test    # DSH runtime              113 passed
 make claude-test     # Claude runtime            41 passed
 make agentscope-test # AgentScope runtime         71 passed
-make sdk-verify      # SDK (TypeScript)        120 contract cases + 65 IO tests
-make sdk-py-verify   # SDK (Python)            120 contract cases + 102 pytest + differential
+make sdk-verify      # SDK (TypeScript)        160 contract cases + 65 IO tests
+make sdk-py-verify   # SDK (Python)            160 contract cases + 102 pytest + differential
 make sdk-diff        # cross-language diff     42 + 240 + 5 + 468 inputs, byte-identical
 ```
 
@@ -113,12 +113,13 @@ make sdk-diff        # cross-language diff     42 + 240 + 5 + 468 inputs, byte-i
 | --- | --- |
 | [service/](service/) | Python server: Spec validation, scene resolution, semantic routing, context assembly, Providers, Manifest ledger, Profile compiler, HTTP API |
 | [client/](client/) | TypeScript client; its contract is generated from OpenAPI |
-| [sdk/](sdk/) | The contract and its guides: `spec/` holds the language-neutral schema, the 120 cases, the seven rulings and the API document; `README.md` and `ADAPTER_GUIDE.md` are how you consume them |
-| [sdk-ts/](sdk-ts/) | TypeScript implementation: plain ESM, zero runtime dependencies, no build step |
-| [sdk-py/](sdk-py/) | Python implementation of the same contract; depends on `pyyaml` only |
-| [runtime/](runtime/) | Agent Runtime for the DSH host: wires tools per the Profile's `channel` (mcp / skill / cli / http) |
-| [runtime-claude/](runtime-claude/) | Second Runtime on Claude Agent SDK, consuming the same Profile contract |
-| [runtime-agentscope/](runtime-agentscope/) | Third Runtime on AgentScope, consuming the same Profile through the Python SDK |
+| [sdk/](sdk/) | The contract and its guides: `spec/` holds the language-neutral schema, the 160 cases, the seven rulings and the API document; `README.md` and `ADAPTER_GUIDE.md` are how you consume them |
+| [sdk/ts/](sdk/ts/) | TypeScript implementation: plain ESM, zero runtime dependencies, no build step |
+| [sdk/py/](sdk/py/) | Python implementation of the same contract; depends on `pyyaml` only |
+| [runtime/](runtime/) | Host adapters: the layer that translates a Profile into whatever a given agent host expects |
+| [runtime/dsh/](runtime/dsh/) | DSH host: registers sections, tools and the turn segment through the host's plugin API |
+| [runtime/claude/](runtime/claude/) | Claude Agent SDK host: maps the plan onto `options.mcpServers` and the tool allowlist |
+| [runtime/agentscope/](runtime/agentscope/) | AgentScope host: a Python adapter over the Python SDK |
 | [cli/](cli/) | `cepctl`: six subcommands plus a one-shot demo |
 | [mcp-server/](mcp-server/) | MCP server: JSON-RPC over stdio, exposing three read-only tools |
 | [skills/](skills/) | DSH Skill for timeliness analysis |

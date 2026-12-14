@@ -1,10 +1,10 @@
-# runtime/ 与 runtime-claude/ 改薄施工方案（S1）
+# runtime/ 与 runtime/claude/ 改薄施工方案（S1）
 
     文档状态：可执行施工方案（不改代码，只描述怎么改）
     输入基线：sdk/spec/{API.md, DECISIONS.md, DECOMPOSITION.md, mount-plan.schema.json, cases/*.json}
     实测日期：2026-12-11，Node v24.22.3
     代码基线（本轮改动前实测全绿）：make validate 14 / make test 268 / make runtime-test 113 / make claude-test 38
-    行数口径：全部 wc -l 实测，与 DECOMPOSITION.md 一致（runtime/src 6410、runtime-claude/src 2736）
+    行数口径：全部 wc -l 实测，与 DECOMPOSITION.md 一致（runtime/src 6410、runtime/claude/src 2736）
 
 ## 0. 施工前必须接受的三条现实约束
 
@@ -17,9 +17,9 @@
     runtime/test/profile-client.test.mjs  import ../src/profile-client.js
     runtime/test/provider-client.test.mjs import ../src/provider-client.js
     runtime/test/scene-resolver.test.mjs  import ../src/scene-resolver.js
-    runtime-claude/test/profile-mount.test.mjs import ../src/{profile-client,mcp-mount,system-prompt,paths}.js
-    runtime-claude/test/runtime-ledger.test.mjs import ../src/{mcp-mount,manifest-ledger,profile-client,runtime}.js
-    runtime-claude/test/public-facade.test.mjs import ../src/index.js（断言 9 个具名导出）
+    runtime/claude/test/profile-mount.test.mjs import ../src/{profile-client,mcp-mount,system-prompt,paths}.js
+    runtime/claude/test/runtime-ledger.test.mjs import ../src/{mcp-mount,manifest-ledger,profile-client,runtime}.js
+    runtime/claude/test/public-facade.test.mjs import ../src/index.js（断言 9 个具名导出）
 
 因此「整段删除」只能发生在**函数级**（文件内部），文件级只能改成**门面**（re-export 与薄适配）。
 守卫脚本 runtime/scripts/run-tests.mjs 的 CEP_MIN_TESTS 是下限，删文件会让测试文件加载失败、总数掉到 113 以下，直接红。
@@ -40,7 +40,7 @@
 
     sdk-ts 现状（实测）：
       已就绪  src/{arguments,canonical,errors,paths,prompt-builder}.js
-              包名 @cep/sdk，exports 已声明 "." / "./channels/mcp" / "./channels/cli"
+              包名 @cep/cep-sdk-ts，exports 已声明 "." / "./channels/mcp" / "./channels/cli"
       未就绪  src/index.js（exports 指向它）、src/channels/*（目录空）、profile-client、mount-plan、ledger、checkDecoupled
 
 附录 A 给出两个 Runtime 需要 sdk-ts 提供的**完整符号清单**，那是本方案与 sdk-ts 同事的接口契约。
@@ -86,9 +86,9 @@
 | `runtime/src/channels/mcp.js:172-256` `normalizeServerConfig`（env 在 195、args 在 234-235、key 在 259） | 85 | env 收窄成 `{ ...channel_config.env 的字符串值, ...providerEnv }`（删 `...process.env`）；args 改成 `looksLikePath` 命中才 `anchorPath`；`root_hint` 缺失时 root 传 `null`（不锚定），`cwd` 仍回落到代码根 | `buildMountPlan`（mcpServers/env/args 口径）、`anchorPath`、`looksLikePath` | **是（A1、A2）** |
 | `runtime/src/channels/mcp.js:415-442` `selectArguments` | 28 | 保留为约 35 行 wrapper：先 `filterArguments(tool.inputSchema, args)` 拿 `{ args, dropped }`，再从 `defaults` 补 `required` 缺失项并算 `missing`（`missing` 语义只有本地有） | `filterArguments` | 否（`dropped` 字典序由 SDK 保证） |
 | `runtime/src/channels/mcp.js:283-414`（`parseEvidenceText` / `toInternalResult`） | 132 | 保留 | 无 | 否 |
-| `runtime/src/channels/mcp.js:443-1186`（连接生命周期：`openStdioConnection`、`openHttpConnection`、`REGISTRY`、`acquire`、`create`、`shutdownAll`、`activeConnectionCount`） | 744 | 改成约 120 行门面：连接与引用计数交给 SDK 的 MCP 执行器；本地只保留错误类 re-export、`create` 的 options 转译、`shutdownAll` 与 `activeConnectionCount` 的透传 | `@cep/sdk/channels/mcp` | 否（引用计数语义必须一致，见 R4） |
-| `runtime/src/channels/cli.js:263-345`（`create` 的 env 与命令解析，env 在 289） | 83 | env 同样收窄；命令解析显式保留「`node`→`process.execPath`、含分隔符→锚定、裸名交给 PATH」三条 | `@cep/sdk/channels/cli`、`anchorPath` | **是（A1）** |
-| `runtime/src/channels/cli.js:107-126` `resolveRoot`、`:137-170` `expandTemplate`、`:184-198` `expandArgsTemplate`、`:212-244` `toInternalResult`、`:412-468` `runCommand` | 20+34+15+33+57 | 保留导出与实现（`channels.test.mjs:53-61`、用例 6/19/20/21/22/23/24/25 全部锁这 5 个符号）；`runCommand` 若 SDK 有执行器则改薄成调用，`timeoutMs` 语义与 SIGKILL 必须一致 | `@cep/sdk/channels/cli`（若提供） | 否 |
+| `runtime/src/channels/mcp.js:443-1186`（连接生命周期：`openStdioConnection`、`openHttpConnection`、`REGISTRY`、`acquire`、`create`、`shutdownAll`、`activeConnectionCount`） | 744 | 改成约 120 行门面：连接与引用计数交给 SDK 的 MCP 执行器；本地只保留错误类 re-export、`create` 的 options 转译、`shutdownAll` 与 `activeConnectionCount` 的透传 | `@cep/cep-sdk-ts/channels/mcp` | 否（引用计数语义必须一致，见 R4） |
+| `runtime/src/channels/cli.js:263-345`（`create` 的 env 与命令解析，env 在 289） | 83 | env 同样收窄；命令解析显式保留「`node`→`process.execPath`、含分隔符→锚定、裸名交给 PATH」三条 | `@cep/cep-sdk-ts/channels/cli`、`anchorPath` | **是（A1）** |
+| `runtime/src/channels/cli.js:107-126` `resolveRoot`、`:137-170` `expandTemplate`、`:184-198` `expandArgsTemplate`、`:212-244` `toInternalResult`、`:412-468` `runCommand` | 20+34+15+33+57 | 保留导出与实现（`channels.test.mjs:53-61`、用例 6/19/20/21/22/23/24/25 全部锁这 5 个符号）；`runCommand` 若 SDK 有执行器则改薄成调用，`timeoutMs` 语义与 SIGKILL 必须一致 | `@cep/cep-sdk-ts/channels/cli`（若提供） | 否 |
 | `runtime/src/channels/skill.js:277-331` `injectSkills` | 55 | 改成约 12 行 wrapper：调 `loadSkillBodies`，把结果映射成既有 `{ injected: [{sectionName, text, providerId, path}], failed: [] }` | `loadSkillBodies` | 否（wrapper 负责 `context:skill:` 命名，SDK 只给 providerKey） |
 | `runtime/src/channels/skill.js:120-154`（`stripFrontmatter` / `readSkillBody`） | 35 | 保留（用例 8 与 16 直接 import `stripFrontmatter`） | 无 | 否 |
 | `runtime/src/manifest-ledger.js:252-347` `buildManifestRecord` | 96 | 改成约 60 行 wrapper：调 `buildLedgerRecord`，**`ts` 必须微秒 +08:00（与 `nowIsoShanghai` 逐字节一致）**，`conflicts` / `dropped` / `runtime_usage` 的默认值按既有口径补齐 | `buildLedgerRecord` | 否（`manifest-ledger.test.mjs:413-416` 锁死微秒格式） |
@@ -157,7 +157,7 @@
 
 - `manifest-ledger.test.mjs:413-416` 锁死 `2026-12-08T14:00:00.000000+08:00` 与正则 `\.\d{6}\+08:00$`；SDK 的 `buildLedgerRecord` 必须一致（D6 以 DSH 为准）。
 
-## 二、runtime-claude/（Claude）改造方案
+## 二、runtime/claude/（Claude）改造方案
 
 ### 2.1 目标分层
 
@@ -170,25 +170,25 @@
 
 | 现有代码（文件:行范围） | 行数 | 改成什么 | 对应 SDK 的哪个函数 | 行为是否变化 |
 | --- | --- | --- | --- | --- |
-| `runtime-claude/src/mcp-mount.js:151-164` `endpointSignature` | 14 | 改成调 SDK 的端点签名（**必须含 `root_hint`**，D5）；本地只保留 `export` 与 `sameConfig` 的等价实现 | `buildMountPlan` 内部签名 / `canonicalJson` + `fingerprint8` | **是（B1）** |
-| `runtime-claude/src/mcp-mount.js:236-327` `toServerConfig` | 92 | 改成约 55 行：调 SDK 产出后做 **`transport` → `type` 映射**，并按既有形状只留 `{ type, command, args, env }` / `{ type, url, headers }`；PATH / HOME 由 `runtime.js` 走 `providerEnv` 注入 | `buildMountPlan` → `mcpServers` | **是（B2）** |
-| `runtime-claude/src/mcp-mount.js:349-634` `buildMountPlan` | 286 | 缩到约 120 行薄映射：调 SDK，再补出既有字段 `tools[]`、`providers[]`、`mergedProviderIds[]`、`skills[].declaredPath`、`cli[]`、`debug[]`、`deniedTools` | `buildMountPlan`、`buildAllowlist` | **是（B3、B5）** |
-| `runtime-claude/src/mcp-mount.js:136-141` `sanitizeServerName`、`:644-665` `findMissingAssets` | 6+22 | 保留导出与语义（`public-facade.test.mjs:46` 断言 `sanitizeServerName('a b') === 'a_b'`）；若 SDK 提供同名实现则 re-export | `buildMountPlan`（命名）、`loadSkillBodies`（存在性校验） | 否 |
-| `runtime-claude/src/mcp-mount.js:683-721` `buildPermissionOptions` | 39 | 保留四层（`tools: []` / `disallowedTools` / `allowedTools` / `canUseTool`）；`canUseTool` 里**增加 D2 过滤**：放行前剔除声明性键，`decisions` 仍记拒绝 | `filterArguments` + 声明性键清单（附录 A.3） | **是（B4）** |
-| `runtime-claude/src/system-prompt.js:129-135` `composeSystemPrompt` | 7 | 直接 `return plan.systemPrompt`（SDK 已拼好稳定段 + 工具段） | `buildMountPlan` → `systemPrompt` | **是（B5：Skill 正文进入 prompt）** |
-| `runtime-claude/src/system-prompt.js:32-53` `buildSystemPrompt` | 22 | 改成读 `plan.stableSections` 逐段拼（保留导出，供旧调用方与用例 1） | `buildMountPlan` → `stableSections` | 否（`## 段名` 形态与缺名回落 `unnamed` 由 SDK 保） |
-| `runtime-claude/src/system-prompt.js:71-117` `buildToolPolicySection` | 47 | 改成约 15 行：从 `plan.systemPrompt` 里切出「## 可用工具与口径」之后的部分（保留导出，不删符号） | `buildMountPlan` → `systemPrompt` | 否（正文来自 SDK，逐字一致） |
-| `runtime-claude/src/manifest-ledger.js:126-242` `buildManifestRecord` | 117 | 缩到约 55 行 wrapper：调 `buildLedgerRecord`，**`ts` 改微秒（D6）**，`decisions.mount/turns/runtime` 的拼装仍由本函数做 | `buildLedgerRecord` | **是（B6）** |
-| `runtime-claude/src/manifest-ledger.js:84-91/279-291`（`contentDigest` / `append`） | 8+13 | 保留（`runtime-ledger.test.mjs:384` 要求 `record.hash === contentDigest(record)`） | `contentDigest` | 否 |
-| `runtime-claude/src/profile-client.js:455-564` `fetchProfile` | 110 | 改成约 90 行门面：调 SDK `fetchProfile`，转回既有 `{ profile, etag, source, stale }`，保留 `requestLog`（`checkDecoupled` 的证据）与 `stalenessOf` | `fetchProfile` | **是（B7 文案）** |
-| `runtime-claude/src/profile-client.js:149-223` `assertProfile`、`:388-399` `stalenessOf` | 75+12 | 保留 | 无 | 否 |
-| `runtime-claude/src/paths.js:44-49` `ROOT_HINTS` | 6 | 保留常量与导出（`CODE_ROOT` 被 `profile-mount.test.mjs:26,374` 使用），值改成传给 `buildMountPlan` 的 `pathRoots` | `buildMountPlan` → `options.pathRoots` | 否 |
-| `runtime-claude/src/paths.js:60-64` `isoWithOffset` | 5 | 保留；`buildLedgerRecord` 不再用它，`checkDecoupled` 的 detail 仍用 | 无 | 否 |
-| `runtime-claude/src/runtime.js:389-425` `mount` | 37 | 改成：`fetchProfile` → `buildMountPlan(profile, { pathRoots: ROOT_HINTS, nodeExecutable: process.execPath, providerEnv: { PATH, HOME, ...providerEnv } })` → `loadSkillBodies` → `composeSystemPrompt`；`findMissingAssets` 保留 | `fetchProfile`、`buildMountPlan`、`loadSkillBodies` | **是（B1/B2/B5）** |
-| `runtime-claude/src/runtime.js:669-722` `checkDecoupled` | 54 | 保留结构（4 个 check、顺序、detail 文案）；可改成把适配对象喂给 SDK `checkDecoupled`，但**返回字段与 `requestCount` 语义必须不变** | `checkDecoupled` | 否 |
-| `runtime-claude/src/runtime.js:455-654` `runTurn` | 200 | **保留不动**（宿主接线）。仅在 `permission` 构造处接 D2 | 无 | 否 |
-| `runtime-claude/src/runtime.js:115-317`（`classifyTurnFailure` / `summarizeMessage` / `extractToolResultText` / `inlineJson`） | 203 | **保留不动**（绑死 Claude 消息模型与凭据边界，契约未覆盖） | 无 | 否 |
-| `runtime-claude/src/index.js:28-86` 公共门面 | 59 | 保留全部既有导出；新增 SDK 的再导出（`loadSkillBodies` 等）**只能追加，不能删** | 全部 | 否（`public-facade.test.mjs:22-32` 断言 9 个符号存在，`:46` 断言可调用） |
+| `runtime/claude/src/mcp-mount.js:151-164` `endpointSignature` | 14 | 改成调 SDK 的端点签名（**必须含 `root_hint`**，D5）；本地只保留 `export` 与 `sameConfig` 的等价实现 | `buildMountPlan` 内部签名 / `canonicalJson` + `fingerprint8` | **是（B1）** |
+| `runtime/claude/src/mcp-mount.js:236-327` `toServerConfig` | 92 | 改成约 55 行：调 SDK 产出后做 **`transport` → `type` 映射**，并按既有形状只留 `{ type, command, args, env }` / `{ type, url, headers }`；PATH / HOME 由 `runtime.js` 走 `providerEnv` 注入 | `buildMountPlan` → `mcpServers` | **是（B2）** |
+| `runtime/claude/src/mcp-mount.js:349-634` `buildMountPlan` | 286 | 缩到约 120 行薄映射：调 SDK，再补出既有字段 `tools[]`、`providers[]`、`mergedProviderIds[]`、`skills[].declaredPath`、`cli[]`、`debug[]`、`deniedTools` | `buildMountPlan`、`buildAllowlist` | **是（B3、B5）** |
+| `runtime/claude/src/mcp-mount.js:136-141` `sanitizeServerName`、`:644-665` `findMissingAssets` | 6+22 | 保留导出与语义（`public-facade.test.mjs:46` 断言 `sanitizeServerName('a b') === 'a_b'`）；若 SDK 提供同名实现则 re-export | `buildMountPlan`（命名）、`loadSkillBodies`（存在性校验） | 否 |
+| `runtime/claude/src/mcp-mount.js:683-721` `buildPermissionOptions` | 39 | 保留四层（`tools: []` / `disallowedTools` / `allowedTools` / `canUseTool`）；`canUseTool` 里**增加 D2 过滤**：放行前剔除声明性键，`decisions` 仍记拒绝 | `filterArguments` + 声明性键清单（附录 A.3） | **是（B4）** |
+| `runtime/claude/src/system-prompt.js:129-135` `composeSystemPrompt` | 7 | 直接 `return plan.systemPrompt`（SDK 已拼好稳定段 + 工具段） | `buildMountPlan` → `systemPrompt` | **是（B5：Skill 正文进入 prompt）** |
+| `runtime/claude/src/system-prompt.js:32-53` `buildSystemPrompt` | 22 | 改成读 `plan.stableSections` 逐段拼（保留导出，供旧调用方与用例 1） | `buildMountPlan` → `stableSections` | 否（`## 段名` 形态与缺名回落 `unnamed` 由 SDK 保） |
+| `runtime/claude/src/system-prompt.js:71-117` `buildToolPolicySection` | 47 | 改成约 15 行：从 `plan.systemPrompt` 里切出「## 可用工具与口径」之后的部分（保留导出，不删符号） | `buildMountPlan` → `systemPrompt` | 否（正文来自 SDK，逐字一致） |
+| `runtime/claude/src/manifest-ledger.js:126-242` `buildManifestRecord` | 117 | 缩到约 55 行 wrapper：调 `buildLedgerRecord`，**`ts` 改微秒（D6）**，`decisions.mount/turns/runtime` 的拼装仍由本函数做 | `buildLedgerRecord` | **是（B6）** |
+| `runtime/claude/src/manifest-ledger.js:84-91/279-291`（`contentDigest` / `append`） | 8+13 | 保留（`runtime-ledger.test.mjs:384` 要求 `record.hash === contentDigest(record)`） | `contentDigest` | 否 |
+| `runtime/claude/src/profile-client.js:455-564` `fetchProfile` | 110 | 改成约 90 行门面：调 SDK `fetchProfile`，转回既有 `{ profile, etag, source, stale }`，保留 `requestLog`（`checkDecoupled` 的证据）与 `stalenessOf` | `fetchProfile` | **是（B7 文案）** |
+| `runtime/claude/src/profile-client.js:149-223` `assertProfile`、`:388-399` `stalenessOf` | 75+12 | 保留 | 无 | 否 |
+| `runtime/claude/src/paths.js:44-49` `ROOT_HINTS` | 6 | 保留常量与导出（`CODE_ROOT` 被 `profile-mount.test.mjs:26,374` 使用），值改成传给 `buildMountPlan` 的 `pathRoots` | `buildMountPlan` → `options.pathRoots` | 否 |
+| `runtime/claude/src/paths.js:60-64` `isoWithOffset` | 5 | 保留；`buildLedgerRecord` 不再用它，`checkDecoupled` 的 detail 仍用 | 无 | 否 |
+| `runtime/claude/src/runtime.js:389-425` `mount` | 37 | 改成：`fetchProfile` → `buildMountPlan(profile, { pathRoots: ROOT_HINTS, nodeExecutable: process.execPath, providerEnv: { PATH, HOME, ...providerEnv } })` → `loadSkillBodies` → `composeSystemPrompt`；`findMissingAssets` 保留 | `fetchProfile`、`buildMountPlan`、`loadSkillBodies` | **是（B1/B2/B5）** |
+| `runtime/claude/src/runtime.js:669-722` `checkDecoupled` | 54 | 保留结构（4 个 check、顺序、detail 文案）；可改成把适配对象喂给 SDK `checkDecoupled`，但**返回字段与 `requestCount` 语义必须不变** | `checkDecoupled` | 否 |
+| `runtime/claude/src/runtime.js:455-654` `runTurn` | 200 | **保留不动**（宿主接线）。仅在 `permission` 构造处接 D2 | 无 | 否 |
+| `runtime/claude/src/runtime.js:115-317`（`classifyTurnFailure` / `summarizeMessage` / `extractToolResultText` / `inlineJson`） | 203 | **保留不动**（绑死 Claude 消息模型与凭据边界，契约未覆盖） | 无 | 否 |
+| `runtime/claude/src/index.js:28-86` 公共门面 | 59 | 保留全部既有导出；新增 SDK 的再导出（`loadSkillBodies` 等）**只能追加，不能删** | 全部 | 否（`public-facade.test.mjs:22-32` 断言 9 个符号存在，`:46` 断言可调用） |
 
 ### 2.3 行为变化逐条（Claude）
 
@@ -236,7 +236,7 @@
 
 | 用例文件:行 | 现断言 | 为什么要改 | 改成什么 |
 | --- | --- | --- | --- |
-| `runtime-claude/test/runtime-ledger.test.mjs:385` | `assert.match(record.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/)` | D6 裁决：账本 `ts` 精度以 DSH 为准改为微秒（审计凭证不能同秒并列）。现正则只认秒，微秒会多出 `.000000` 而失配 | `assert.match(record.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+08:00$/)`（与 `runtime/test/manifest-ledger.test.mjs:416` 同一正则） |
+| `runtime/claude/test/runtime-ledger.test.mjs:385` | `assert.match(record.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/)` | D6 裁决：账本 `ts` 精度以 DSH 为准改为微秒（审计凭证不能同秒并列）。现正则只认秒，微秒会多出 `.000000` 而失配 | `assert.match(record.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+08:00$/)`（与 `runtime/test/manifest-ledger.test.mjs:416` 同一正则） |
 
 ### 3.2 契约与实现冲突、但本方案选择「不改断言」：1 条（需 Lead 确认口径）
 
@@ -250,11 +250,11 @@
 
 | 裁决 | 结论 | grep 证据 |
 | --- | --- | --- |
-| D1 Skill 正文注入（Claude 新增） | **无影响**，只新增用例 | `grep -rn "skills\|composeSystemPrompt\|systemPrompt" runtime-claude/test/runtime-ledger.test.mjs` 只有 `:141 skills: []`（init 消息字段）；`profile-mount.test.mjs` 的 skill 用例 6/26 不调 `composeSystemPrompt` |
+| D1 Skill 正文注入（Claude 新增） | **无影响**，只新增用例 | `grep -rn "skills\|composeSystemPrompt\|systemPrompt" runtime/claude/test/runtime-ledger.test.mjs` 只有 `:141 skills: []`（init 消息字段）；`profile-mount.test.mjs` 的 skill 用例 6/26 不调 `composeSystemPrompt` |
 | D2 constraints 过滤 | **无影响**（两边都已有或可保持） | DSH 已过滤（`channels.test.mjs:864-873` 断言 dropped/missing，wrapper 可保）；Claude 用例 15 传入的 `measure` 属工具入参，过滤后 `updatedInput` 依然深等 |
 | D3 env 最小集（DSH 行为变化） | **无影响** | `grep -rn "process\.env" runtime/test/*.mjs` → 仅 `spec-switch.test.mjs:348`（给被测对象拼 env，不是断言子进程 env）；`grep -n "PATH\|HOME" runtime/test/channels.test.mjs runtime/test/provider-client.test.mjs` → 0 命中 |
 | D4 args 锚定（DSH 行为变化） | **无影响** | `grep -n "root_hint" runtime/test/channels.test.mjs` 共 15 处，全部是 `'cep'` 或错误用例 `'moon'`；**没有**断言「相对参数一律被锚定」；用例 26（`channels.test.mjs:1088`）无 root_hint 时靠 `cwd` 兜底 |
-| D5 root_hint 参与签名 | **无影响** | Claude 侧 `grep -rn "root_hint" runtime-claude/test/*.mjs` 只有 `'cep'`（成功例）与 `'unknown_root'`（错误例），没有「仅 root_hint 不同仍合并」的断言；DSH 侧连接键已含 `cwd`（`channels/mcp.js:259`） |
+| D5 root_hint 参与签名 | **无影响** | Claude 侧 `grep -rn "root_hint" runtime/claude/test/*.mjs` 只有 `'cep'`（成功例）与 `'unknown_root'`（错误例），没有「仅 root_hint 不同仍合并」的断言；DSH 侧连接键已含 `cwd`（`channels/mcp.js:259`） |
 | D7 systemPrompt 双形态 | **无影响** | DSH 只需 `stableSections`（`cep-context.test.mjs:415` 断言 order 1000、正文逐字）；Claude 只需 `systemPrompt`（`profile-mount.test.mjs:145-150` 断言包含稳定段正文与 `definition_version：v2.3`） |
 
 ### 3.4 文案锁死清单（禁止改断言，必须由门面/SDK 满足）
@@ -264,29 +264,29 @@
 | `runtime/test/profile-client.test.mjs:254` | `CEP 不可达` |
 | `runtime/test/profile-client.test.mjs:287` | `缓存` |
 | `runtime/test/offline-profile.test.mjs:380` | 子进程 stderr 里出现 `CEP 不可达`（走 `ctx.logger.warn` 双写） |
-| `runtime-claude/test/profile-mount.test.mjs:182-183` | `CEP 不可达`、`缓存时刻` |
-| `runtime-claude/test/profile-mount.test.mjs:407` | `缓存` |
+| `runtime/claude/test/profile-mount.test.mjs:182-183` | `CEP 不可达`、`缓存时刻` |
+| `runtime/claude/test/profile-mount.test.mjs:407` | `缓存` |
 
 ### 3.5 形状锁死清单（若直通 SDK 形状，这些会连带红 —— 本方案用「门面转形状」规避）
 
 | 用例文件:行 | 断言依赖的旧形状 | SDK 的差异 |
 | --- | --- | --- |
-| `runtime-claude/test/profile-mount.test.mjs:314-318` | `plan.servers.metric_platform` 深等 `{ type:'http', url }` | SDK 用 `transport` 而非 `type` |
-| `runtime-claude/test/profile-mount.test.mjs:253-258` | `plan.tools[]`、`plan.allowedTools` 的具体成员 | SDK 无 `tools[]`（只有 `allowedTools` 与 `toolArguments`） |
-| `runtime-claude/test/profile-mount.test.mjs:336-339` | `plan.mergedProviderIds[0].providerIds`、`plan.providers.length` | SDK 不产出这两个字段 |
-| `runtime-claude/test/profile-mount.test.mjs:468` | `skill.declaredPath`（相对声明路径） | SDK 的 `skills[]` 只有 `{name,path,providerKey}`，`additionalProperties:false` |
-| `runtime-claude/test/profile-mount.test.mjs:299-301` | `plan.cli` / `plan.debug` 长度 | SDK 叫 `cliTools`，且无 `debug[]`（只有 `debugEndpoint`） |
-| `runtime-claude/test/public-facade.test.mjs:22-32` | 门面 9 个具名导出 | 若把 `endpointSignature` 等下沉后忘了再导出，这门面就缺符号 |
+| `runtime/claude/test/profile-mount.test.mjs:314-318` | `plan.servers.metric_platform` 深等 `{ type:'http', url }` | SDK 用 `transport` 而非 `type` |
+| `runtime/claude/test/profile-mount.test.mjs:253-258` | `plan.tools[]`、`plan.allowedTools` 的具体成员 | SDK 无 `tools[]`（只有 `allowedTools` 与 `toolArguments`） |
+| `runtime/claude/test/profile-mount.test.mjs:336-339` | `plan.mergedProviderIds[0].providerIds`、`plan.providers.length` | SDK 不产出这两个字段 |
+| `runtime/claude/test/profile-mount.test.mjs:468` | `skill.declaredPath`（相对声明路径） | SDK 的 `skills[]` 只有 `{name,path,providerKey}`，`additionalProperties:false` |
+| `runtime/claude/test/profile-mount.test.mjs:299-301` | `plan.cli` / `plan.debug` 长度 | SDK 叫 `cliTools`，且无 `debug[]`（只有 `debugEndpoint`） |
+| `runtime/claude/test/public-facade.test.mjs:22-32` | 门面 9 个具名导出 | 若把 `endpointSignature` 等下沉后忘了再导出，这门面就缺符号 |
 | `runtime/test/cep-context.test.mjs:447-453` | `restrict` 名单是 Profile 原名 | `plan.allowedTools` 是 `mcp__server__tool` 形态 |
 
 ## 四、施工顺序（13 步 = 1 步前置 + 7 步 DSH + 5 步 Claude，每步之后必须全绿）
 
 铁律：**每一步只做一件事，且这一步的验证命令必须绿着结束**。不允许「改到一半全是红的」。
-回退方式统一为 `git restore -- <改过的路径>`（基线 `868b809` 已入库且工作区干净；`sdk/` 与 `sdk-ts/` 是未跟踪目录，**回退命令里绝不能出现这两个路径**），新增文件用 `rm` 删。
+回退方式统一为 `git restore -- <改过的路径>`（基线 `868b809` 已入库且工作区干净；`sdk/` 与 `sdk/ts/` 是未跟踪目录，**回退命令里绝不能出现这两个路径**），新增文件用 `rm` 删。
 
 | 步 | 阶段 | 改哪个文件 | 具体动作 | 改完怎么验证 | 失败怎么回退 |
 | --- | --- | --- | --- | --- | --- |
-| 0 | 前置 | 无 | 1) 四个基线全跑一遍并记下计数；2) 确认 sdk-ts 可被解析：`node -e "import('./sdk-ts/src/index.js')"`；3) 逐条核对附录 A 的符号是否已存在 | 四条命令全绿 + import 成功 | 不涉及改动。sdk-ts 未就绪 → 只能做第 1、2 步，其余等 SDK |
+| 0 | 前置 | 无 | 1) 四个基线全跑一遍并记下计数；2) 确认 sdk-ts 可被解析：`node -e "import('./sdk/ts/src/index.js')"`；3) 逐条核对附录 A 的符号是否已存在 | 四条命令全绿 + import 成功 | 不涉及改动。sdk-ts 未就绪 → 只能做第 1、2 步，其余等 SDK |
 | 1 | DSH | 新增 `runtime/src/roots.js`；改 `channels/mcp.js:62`、`channels/cli.js:36`、`channels/skill.js:39` 三处 `ROOT_HINTS` 改为 import | 三份重复常量合成一份，路径从模块位置推导 | `make runtime-test`（113） | `rm runtime/src/roots.js` + `git restore -- runtime/src/channels` |
 | 2 | DSH | `channels/mcp.js:195/232-235`、`channels/cli.js:289`、`index.js`（构造 `providerEnv`） | **先做行为、后做结构**：A1（env 最小集，PATH/HOME/CEP_BASE_URL 由适配器注入）+ A2（args 形态锚定，`root_hint` 缺失不锚定） | `make runtime-test`（113）+ 手工：`make runtime-smoke`；跑完后用 `pgrep -f fake-mcp` 确认无残留 | `git restore -- runtime/src` |
 | 3 | DSH | 新增 `runtime/src/sdk.js` | 只加文件，不改调用点：集中 import、错误类映射表、`sdk()` 单例。**此步不产生任何行为变化** | `make runtime-test`（113） | `rm runtime/src/sdk.js` |
@@ -294,11 +294,11 @@
 | 5 | DSH | `provider-client.js:350-460`、`channels/mcp.js:415-442` | A4/A8：合并与 `{task}` 换 `mergeToolArguments`；`selectArguments` 变 `filterArguments` 的 wrapper（保留 `missing`） | `make runtime-test`（113），重点用例 6/14/16/26 | `git restore -- runtime/src/provider-client.js runtime/src/channels/mcp.js` |
 | 6 | DSH | `index.js:176-493/763-783/822-908/919-984/1001-1021/1070-1080` | 挂载期换 `fetchProfile`+`buildMountPlan`+`loadSkillBodies`；A5（门禁取消）、A6（plan 驱动工具集）；**三处接线照 1.4 保留** | `make runtime-test`（113）+ `make runtime-smoke`，重点用例 399/425/447/461/488 与 channels 用例 8 | `git restore -- runtime/src/index.js` |
 | 7 | DSH | `manifest-ledger.js:252-347`、`profile-client.js:300-587` | A7/A8：记录构造换 `buildLedgerRecord`（ts 微秒），`fetchProfile` 换 SDK + 文案重写 + `CepApiError` 转换 | `make runtime-test`（113）+ `make validate`（14）+ `make test`（268） | `git restore -- runtime/src/manifest-ledger.js runtime/src/profile-client.js` |
-| 8 | Claude | `paths.js:44-49`、`mcp-mount.js:151-164` | B1：`ROOT_HINTS` 作为 `pathRoots` 传入；`endpointSignature` 纳入 `root_hint` | `make claude-test`（38），重点用例 5/8/10/11/25 | `git restore -- runtime-claude/src/paths.js runtime-claude/src/mcp-mount.js` |
-| 9 | Claude | `mcp-mount.js:236-327/349-634` | B2/B3：`toServerConfig` 加 `transport→type` 映射；`buildMountPlan` 变薄映射层，补齐 `tools/providers/mergedProviderIds/declaredPath/cli/debug` | `make claude-test`（38），重点用例 5/6/7/8/9/25/26/27 | `git restore -- runtime-claude/src/mcp-mount.js` |
-| 10 | Claude | `system-prompt.js:32-135`、`runtime.js:389-425` | B5：`composeSystemPrompt` 直用 `plan.systemPrompt`，`mount` 接 `loadSkillBodies` 与 `providerEnv`；**保留两个既有导出** | `make claude-test`（38），重点用例 1（`definition_version：v2.3` 与不含 `source:`） | `git restore -- runtime-claude/src/system-prompt.js runtime-claude/src/runtime.js` |
-| 11 | Claude | `mcp-mount.js:683-721` | B4：`canUseTool` 加声明性键过滤（`require_source_uri`/`valid_from`/`measures`） | `make claude-test`（38），重点用例 14/15/23 | `git restore -- runtime-claude/src/mcp-mount.js` |
-| 12 | Claude | `manifest-ledger.js:126-242`、`runtime-ledger.test.mjs:385`、`index.js:28-86` | B6：记录构造换 `buildLedgerRecord` 并改那 1 条断言；门面追加 SDK 再导出 | `make claude-test`（38）→ `make validate`/`make test`/`make runtime-test` 全量 | `git restore -- runtime-claude/src/manifest-ledger.js runtime-claude/test/runtime-ledger.test.mjs runtime-claude/src/index.js` |
+| 8 | Claude | `paths.js:44-49`、`mcp-mount.js:151-164` | B1：`ROOT_HINTS` 作为 `pathRoots` 传入；`endpointSignature` 纳入 `root_hint` | `make claude-test`（38），重点用例 5/8/10/11/25 | `git restore -- runtime/claude/src/paths.js runtime/claude/src/mcp-mount.js` |
+| 9 | Claude | `mcp-mount.js:236-327/349-634` | B2/B3：`toServerConfig` 加 `transport→type` 映射；`buildMountPlan` 变薄映射层，补齐 `tools/providers/mergedProviderIds/declaredPath/cli/debug` | `make claude-test`（38），重点用例 5/6/7/8/9/25/26/27 | `git restore -- runtime/claude/src/mcp-mount.js` |
+| 10 | Claude | `system-prompt.js:32-135`、`runtime.js:389-425` | B5：`composeSystemPrompt` 直用 `plan.systemPrompt`，`mount` 接 `loadSkillBodies` 与 `providerEnv`；**保留两个既有导出** | `make claude-test`（38），重点用例 1（`definition_version：v2.3` 与不含 `source:`） | `git restore -- runtime/claude/src/system-prompt.js runtime/claude/src/runtime.js` |
+| 11 | Claude | `mcp-mount.js:683-721` | B4：`canUseTool` 加声明性键过滤（`require_source_uri`/`valid_from`/`measures`） | `make claude-test`（38），重点用例 14/15/23 | `git restore -- runtime/claude/src/mcp-mount.js` |
+| 12 | Claude | `manifest-ledger.js:126-242`、`runtime-ledger.test.mjs:385`、`index.js:28-86` | B6：记录构造换 `buildLedgerRecord` 并改那 1 条断言；门面追加 SDK 再导出 | `make claude-test`（38）→ `make validate`/`make test`/`make runtime-test` 全量 | `git restore -- runtime/claude/src/manifest-ledger.js runtime/claude/test/runtime-ledger.test.mjs runtime/claude/src/index.js` |
 
 补充规矩：
 
@@ -319,18 +319,18 @@
 | R7 | **无 `root_hint` 的相对参数从「锚定」改成「靠 cwd 兜底」，换宿主 cwd 就炸** | 测试里 DSH 的 `cwd` 恰好是代码根，所以绿；一旦宿主用别的 cwd 起进程，症状是「MCP server 连上了但工具全空」或「脚本不存在」 | 第 2 步后：`channels.test.mjs:1088`（用例 26）必须绿；再手工把 `cwd` 改成 `/tmp` 跑一次同一用例，应**失败**（证明它真的依赖 cwd），据此在改造记录里写明「无 root_hint 的相对路径不再安全」 |
 | R8 | **稳定段 / Skill 段顺序漂移（多 Skill 时）** | `spec-switch.test.mjs:787` 只校验「额外段必须带 `context:skill:` 前缀」，**不校验多 Skill 之间的顺序**；`injectSkills` 按 `providers[]` 声明序，`plan.skills` 按 `providerKey` 字典序，两序不同就会静默换位 | 构造含两个 Skill Provider 的 Profile（名字故意让字典序与声明序相反），断言注册顺序；记录两种顺序的差异，决定是否需要 SDK 保留声明序 |
 
-## 附录 A：SDK 侧必须补齐的导出（与 sdk-ts 的接口契约）
+## 附录 A：SDK 侧必须补齐的导出（与 sdk/ts 的接口契约）
 
 两个 Runtime 的门面靠这些符号才可能「只减不破」。
 
 | 符号 | 所在模块 | 谁要用 | 现状（实测） |
 | --- | --- | --- | --- |
-| `buildMountPlan(profile, opts)` | `@cep/sdk`（`src/index.js`） | 两边 | **未就绪** |
-| `fetchProfile(opts)` | `@cep/sdk` | 两边 | **未就绪** |
-| `buildAllowlist(plan)` | `@cep/sdk` | 两边 | **未就绪** |
-| `buildLedgerRecord(input)` | `@cep/sdk` | 两边 | **未就绪** |
-| `checkDecoupled(runtime)` | `@cep/sdk` | Claude（DSH 无此函数） | **未就绪** |
-| `loadSkillBodies(plan)` | `@cep/sdk` | 两边（D1 实现要点） | **未就绪** |
+| `buildMountPlan(profile, opts)` | `@cep/cep-sdk-ts`（`src/index.js`） | 两边 | **未就绪** |
+| `fetchProfile(opts)` | `@cep/cep-sdk-ts` | 两边 | **未就绪** |
+| `buildAllowlist(plan)` | `@cep/cep-sdk-ts` | 两边 | **未就绪** |
+| `buildLedgerRecord(input)` | `@cep/cep-sdk-ts` | 两边 | **未就绪** |
+| `checkDecoupled(runtime)` | `@cep/cep-sdk-ts` | Claude（DSH 无此函数） | **未就绪** |
+| `loadSkillBodies(plan)` | `@cep/cep-sdk-ts` | 两边（D1 实现要点） | **未就绪** |
 | `mergeToolArguments` | `src/arguments.js` | 两边 | 已就绪 |
 | `mergeDefaultLayers` | `src/arguments.js` | DSH 门面 | 已就绪 |
 | `filterArguments` | `src/arguments.js` | 两边 | 已就绪 |
@@ -338,8 +338,8 @@
 | `MountConfigError` / `ProfileSchemaError` / `ProfileUnavailableError` / `CepApiError` / `CepUnavailableError` / `McpChannelError` / `McpConfigError` / `McpTransportError` / `McpToolError` / `CliChannelError` / `CliConfigError` / `CliExecutionError` / `CliOutputError` | `src/errors.js` | 两边（同名 re-export 即可让 `instanceof` 继续成立） | 已就绪 |
 | `isAbsoluteLike` / `looksLikePath` / `joinPath` / `anchorPath` / `anchorDeclaredPath` | `src/paths.js` | 两边 | 已就绪 |
 | `normalizeStableSections` / `renderStableSections` / `renderToolBlock` / `renderToolSection` / `buildPrompt` | `src/prompt-builder.js` | 两边 | 已就绪 |
-| MCP 执行器：`create` / `normalizeServerConfig` / `shutdownAll` / `activeConnectionCount`（+ 错误类） | `@cep/sdk/channels/mcp` | DSH | **目录为空，未就绪** |
-| CLI 执行器：`create` / `expandTemplate` / `expandArgsTemplate` / `toInternalResult` / `resolveRoot`（+ 错误类） | `@cep/sdk/channels/cli` | DSH | **目录为空，未就绪** |
+| MCP 执行器：`create` / `normalizeServerConfig` / `shutdownAll` / `activeConnectionCount`（+ 错误类） | `@cep/cep-sdk-ts/channels/mcp` | DSH | **目录为空，未就绪** |
+| CLI 执行器：`create` / `expandTemplate` / `expandArgsTemplate` / `toInternalResult` / `resolveRoot`（+ 错误类） | `@cep/cep-sdk-ts/channels/cli` | DSH | **目录为空，未就绪** |
 
 ### A.3 需要 sdk-ts 明确回答的三个问题（影响第 11 步）
 
@@ -366,7 +366,7 @@
 | 新增 `roots.js` + `sdk.js` | 0 | 约 70 | 去重与 SDK 入口 |
 | **合计** | **6410** | **约 3995** | **−38%** |
 
-### B.2 runtime-claude/src
+### B.2 runtime/claude/src
 
 | 文件 | 现在 | 目标 | 主要来源 |
 | --- | --- | --- | --- |

@@ -26,12 +26,13 @@ W5 新增的 `runtime/` 是一个**独立的 CEP 参考 Agent Runtime**（bundle
 | service/scripts/ | 契约导出脚本：export_openapi.py 生成仓库根 openapi.json，并支持 --check 漂移检查 | W3 已交付 |
 | openapi.json（仓库根） | HTTP 契约文件：10 条路径、10 个操作、32 个 schema、2 个 securityScheme、2495 行，由 make openapi 生成、随代码一起维护。其中 `POST /v1/tools/invoke` 标注 `deprecated=true` | W3 已交付，W4 补鉴权，Profile 下沉改造补 4 条新路径；第二轮 Provider 通道化未新增路径（只降级既有端点） |
 | client/ | TypeScript 客户端：CepClient 六个方法、三层错误类型、由契约生成的类型，零构建依赖 | W4 已交付 |
-| runtime/ | CEP 参考 Agent Runtime：`@cep/cep-runtime` bundle（patch over `@deepseek-ai/dsh-base`）、`cep-context` 三注入点插件、Profile 客户端与本地场景解析器、Provider 直连客户端、本地账本、隔离 profile 安装器、SDK JSON-RPC 协议服务 | W5 已交付；Profile 下沉改造后挂载期只拉一次 Profile，运行期零回源 |
-| runtime-claude/ | 第二个 Agent Runtime：`@cep/cep-runtime-claude`，基于 Claude Agent SDK（实测 0.3.337）。消费**同一份** Profile 契约，把 `channel_config` 翻译成 SDK 的 `options.mcpServers`，自带 CLI 子进程，不需要单独装 `claude` CLI。刻意不 import `runtime/`：一套装不上不能把另一套带崩 | 已交付；**真实对话未跑通**（本机无 Anthropic 凭据，`make claude-demo` 停在环境边界），装配链路已验证 |
+| runtime/ | 宿主适配层。把 MountPlan 翻译成某个 Agent 宿主能直接用的形状；与宿主无关的部分都在 `sdk/` | 已交付；三个宿主见下面几行 |
+| runtime/dsh/ | CEP 参考 Agent Runtime：`@cep/cep-runtime` bundle（patch over `@deepseek-ai/dsh-base`）、`cep-context` 三注入点插件、Profile 客户端与本地场景解析器、Provider 直连客户端、本地账本、隔离 profile 安装器、SDK JSON-RPC 协议服务 | W5 已交付；Profile 下沉改造后挂载期只拉一次 Profile，运行期零回源 |
+| runtime/claude/ | 第二个 Agent Runtime：`@cep/cep-runtime-claude`，基于 Claude Agent SDK（实测 0.3.337）。消费**同一份** Profile 契约，把 `channel_config` 翻译成 SDK 的 `options.mcpServers`，自带 CLI 子进程，不需要单独装 `claude` CLI。刻意不 import `runtime/dsh/`：一套装不上不能把另一套带崩 | 已交付；**真实对话未跑通**（本机无 Anthropic 凭据，`make claude-demo` 停在环境边界），装配链路已验证 |
 | sdk/ | 契约层：`spec/` 放语言无关的契约（MountPlan schema、10 组 120 条可执行用例、D1～D7 七条裁决、`API.md`、改造方案、拆分分析）；`README.md` 与 `ADAPTER_GUIDE.md` 是适配器消费它的方式 | 已交付；下面两个实现与三个宿主都建在它之上 |
-| sdk-ts/ | 契约的 TypeScript 实现：七个核心函数、三个适配器助手、MCP／CLI 通道执行器、规范化 JSON 与摘要。纯 ESM，零运行时依赖，无构建步骤 | 已交付；120 条契约用例 + 65 条 IO 测试 |
-| sdk-py/ | 同一份契约的 Python 实现，snake_case 形态，只依赖 `pyyaml`。它的存在意义是当第二个意见，不是手工同步的移植 | 已交付；120 条契约用例 + 102 条 pytest + 差分测试 |
-| runtime-agentscope/ | 第三个 Runtime，基于 AgentScope 2.0.13。它是「中间表示到底中不中立」的真正考题：Python 宿主、自己的工具命名约定、自己的权限模型 | 已交付；71 条 pytest、11 步断言式演示；**真模型对话未跑通**（演示用一个 85 行的 `ChatModelBase` 替身） |
+| sdk/ts/ | 契约的 TypeScript 实现：七个核心函数、三个适配器助手、MCP／CLI 通道执行器、规范化 JSON 与摘要。纯 ESM，零运行时依赖，无构建步骤 | 已交付；160 条契约用例 + 80 条 IO 测试 |
+| sdk/py/ | 同一份契约的 Python 实现，snake_case 形态，只依赖 `pyyaml`。它的存在意义是当第二个意见，不是手工同步的移植 | 已交付；160 条契约用例 + 119 条 pytest + 差分测试 |
+| runtime/agentscope/ | 第三个 Runtime，基于 AgentScope 2.0.13。它是「中间表示到底中不中立」的真正考题：Python 宿主、自己的工具命名约定、自己的权限模型 | 已交付；71 条 pytest、11 步断言式演示；**真模型对话未跑通**（演示用一个 85 行的 `ChatModelBase` 替身） |
 | cli/ | 能力通道一：`@cep/cepctl` 命令行，纯 ESM 零依赖，`health`／`resolve`／`invoke`／`manifest`／`manifests`／`demo` 六个子命令把 08 文档的链路做成可脚本化的入口（退出码 0／2／3／4 分别表示成功／用法错误／业务错误／不可达） | 已交付 |
 | mcp-server/ | 能力通道二：`@cep/cep-mcp-server`，JSON-RPC 2.0 over stdio 的 MCP 服务端，把三类能力暴露成 `query_metric`／`query_ontology`／`search_kb` 三个只读工具（stdout 只走协议帧，日志全走 stderr；CEP 不可达时进程不退出） | 已交付 |
 | skills/ | 能力通道三：`skills/cep-timeliness-analysis/SKILL.md`，把「华南区域转运时效下降」场景固化成可复用技能，规定取上下文、调工具与输出纪律（evidence／hypothesis／limitations 三分，taint 只作证据） | 已交付 |
@@ -82,8 +83,8 @@ runtime/ 内部结构（W5 交付，独立运行时）：
 
 | 路径 | 职责 |
 | --- | --- |
-| runtime/package.json | `@cep/cep-runtime` 私有包：`dsh.bundle.patch` 指向 `cordis.patch.yml`，导出入口 `src/index.js` |
-| runtime/cordis.patch.yml | bundle patch：在 `@deepseek-ai/dsh-base` 之上改人格、关标题 LLM、关 HMR，插入 `sdk-app-startup`／`sdk-jsonrpc-server`／`cep-context` 三行；六个 config 字段全部由 `CEP_*` 环境变量覆盖 |
+| runtime/dsh/package.json | `@cep/cep-runtime` 私有包：`dsh.bundle.patch` 指向 `cordis.patch.yml`，导出入口 `src/index.js` |
+| runtime/dsh/cordis.patch.yml | bundle patch：在 `@deepseek-ai/dsh-base` 之上改人格、关标题 LLM、关 HMR，插入 `sdk-app-startup`／`sdk-jsonrpc-server`／`cep-context` 三行；六个 config 字段全部由 `CEP_*` 环境变量覆盖 |
 | runtime/src/index.js（1281 行） | `cep-context` 插件，SDK 改造后只做宿主接线：① 按 `MountPlan.stableSections` 加 Skill 正文逐段注册稳定段；② 工具全局注册，并在 `agent/created` 里按 `MountPlan.allowedTools` 调 `restrict({ allow })`；③ 在 `agent/pre-step` 带 `prepend: true` 注入回合段，纯本地渲染、零回源；④ 配置归一化、双通道日志、消息工厂与关停 disposer。留下的判据只有一个：这段代码换到 Claude 宿主上还成立吗 |
 | runtime/src/sdk.js（60 行） | SDK 入口：适配器唯一允许从中拿宿主无关能力的地方，换 SDK 版本只改这一个文件。它重新导出七个核心函数、三个适配器助手、通道执行器与错误类型 |
 | runtime/src/roots.js（72 行） | 宿主路径与环境事实：唯一允许知道「仓库在哪」的文件。路径从本文件自身位置推导（整个目录会在开发机、CI、容器挂载点之间搬动），子进程环境只留 `PATH` 与 `HOME`（裁决 D3——不是少给点，是堵住一条凭据泄露路径） |
@@ -93,20 +94,20 @@ runtime/ 内部结构（W5 交付，独立运行时）：
 | runtime/src/scene-resolver.js（298 行） | 本地场景解析：按 `Profile.intent_rules` 做确定性子串匹配（关键词＋实体），零命中沿用上一次成功场景，再无历史才用配置场景兜底；每次解析都留下 `rule_id`／`keywords`／`entities`。**这是适配器里唯一还直接读 Profile 字段名的地方**（已在 DECISIONS.md 记录无法下沉的原因） |
 | runtime/src/capability.js（278 行） | 能力凭证客户端：`POST /v1/capability-tokens` 换票、到期前续签、票据缓存在内存 |
 | runtime/src/cep-client.js（501 行） | 兼容链路的 CEP 客户端：`createCepClient`、`CepApiError`（CEP 给了结论，必须上抛）、`CepUnavailableError`（没问出答案，是降级信号）、12 个业务码到 10 个处置动作的映射 |
-| runtime/scripts/install.mjs（369 行） | 安装器：生成隔离 profile、`pnpm install`、写 `run.sh`，装完自动 `--dump-config` 断言 `cep-context` 与 `sdk-jsonrpc-server` 两行装配 |
-| runtime/scripts/smoke.mjs（388 行） | 真内核冒烟（W6）：真起 profile、真发 `initialize` 并断言 `serverInfo.name=deepseek-harness-sdk-runtime`、再发 `shutdown`；`DSH_HOME` 由 Makefile 钉到隔离 home |
-| runtime/scripts/verify-decoupled.mjs（526 行） | 解耦验收：自起临时服务，**以服务端访问日志为证据**分五段断言「挂载期 1 次回源、对话期 0 次回源、取数走直连、离线可用缓存启动」，退出码 0 即全部通过 |
-| runtime/test/profile-client.test.mjs（345 行） | Profile 客户端：ETag／304、缓存落盘与读回、`schema_version` 不匹配即拒绝、CEP 不可达时的离线路径 |
-| runtime/test/scene-resolver.test.mjs（205 行 / 10 例） | 本地解析：关键词、实体、零命中回落上一次、命中其他场景时切换、空任务不抛错、同分按声明顺序 |
-| runtime/test/provider-client.test.mjs（400 行） | 取数分派：直连与代理两种模式、凭证续签、scope 与场景来源校验、错误分流 |
-| runtime/test/channels.test.mjs（373 行） | 拆分后通道套件的「宿主那一半」：经过 `apply` 之后，`mcp` 工具真的被注册并真的拉起子进程取回片段；`skill` 正文真的进稳定段且不产生可调用工具；未声明通道真的回落到 `providers/{id}/read`；认不出的通道被跳过并告警而其余工具照常；Skill 被当取数通道调用时明确报错 |
-| runtime/test/channels-sdk.test.mjs（682 行） | 同一拆分里的「SDK 那一半」，直接对着 `sdk-ts` 断言：握手、`tools/list`、连接复用、崩溃重拉、参数模板、超时掐进程、错误包装。两个零依赖替身让它不碰网络；用例编号沿用拆分前的序号，旧引用继续有效 |
-| runtime/test/manifest-ledger.test.mjs（456 行） | 本地账本：字段与服务端 schema 一致、落盘路径、批量回传、幂等与重试 |
-| runtime/test/offline-profile.test.mjs（685 行） | 离线启动：CEP 不可达时用缓存 Profile 挂载、告警文案、无缓存时的占位段 |
-| runtime/test/turn-profile-memory.test.mjs（534 行） | 多轮对话：第三轮零命中仍按第一轮场景注入、账本 `profile` 字段随场景切换 |
-| runtime/test/cep-context.test.mjs（714 行） | `node:http` 桩 CEP + 手写 ctx 桩，桩按 DSH 真源码的强制校验（output 必填、JSON Schema 子集、restrict 只认全局名）拒绝非法输入；含三轮跟随对话用例 |
-| runtime/test/cep-client.test.mjs（473 行 / 20 例） | 假 fetch：请求头、URL 拼接、错误映射、12 码表 |
-| runtime/test/spec-switch.test.mjs（807 行 / 4 例） | 两个场景各挂载一次：`timeliness-analysis` 注册 `query_metric`／`query_ontology`／`search_kb`，`complaint-analysis` 只剩 `query_metric`／`search_kb`，差集恰为 `query_ontology` |
+| runtime/dsh/scripts/install.mjs（369 行） | 安装器：生成隔离 profile、`pnpm install`、写 `run.sh`，装完自动 `--dump-config` 断言 `cep-context` 与 `sdk-jsonrpc-server` 两行装配 |
+| runtime/dsh/scripts/smoke.mjs（388 行） | 真内核冒烟（W6）：真起 profile、真发 `initialize` 并断言 `serverInfo.name=deepseek-harness-sdk-runtime`、再发 `shutdown`；`DSH_HOME` 由 Makefile 钉到隔离 home |
+| runtime/dsh/scripts/verify-decoupled.mjs（526 行） | 解耦验收：自起临时服务，**以服务端访问日志为证据**分五段断言「挂载期 1 次回源、对话期 0 次回源、取数走直连、离线可用缓存启动」，退出码 0 即全部通过 |
+| runtime/dsh/test/profile-client.test.mjs（345 行） | Profile 客户端：ETag／304、缓存落盘与读回、`schema_version` 不匹配即拒绝、CEP 不可达时的离线路径 |
+| runtime/dsh/test/scene-resolver.test.mjs（205 行 / 10 例） | 本地解析：关键词、实体、零命中回落上一次、命中其他场景时切换、空任务不抛错、同分按声明顺序 |
+| runtime/dsh/test/provider-client.test.mjs（400 行） | 取数分派：直连与代理两种模式、凭证续签、scope 与场景来源校验、错误分流 |
+| runtime/dsh/test/channels.test.mjs（373 行） | 拆分后通道套件的「宿主那一半」：经过 `apply` 之后，`mcp` 工具真的被注册并真的拉起子进程取回片段；`skill` 正文真的进稳定段且不产生可调用工具；未声明通道真的回落到 `providers/{id}/read`；认不出的通道被跳过并告警而其余工具照常；Skill 被当取数通道调用时明确报错 |
+| runtime/dsh/test/channels-sdk.test.mjs（682 行） | 同一拆分里的「SDK 那一半」，直接对着 `sdk/ts` 断言：握手、`tools/list`、连接复用、崩溃重拉、参数模板、超时掐进程、错误包装。两个零依赖替身让它不碰网络；用例编号沿用拆分前的序号，旧引用继续有效 |
+| runtime/dsh/test/manifest-ledger.test.mjs（456 行） | 本地账本：字段与服务端 schema 一致、落盘路径、批量回传、幂等与重试 |
+| runtime/dsh/test/offline-profile.test.mjs（685 行） | 离线启动：CEP 不可达时用缓存 Profile 挂载、告警文案、无缓存时的占位段 |
+| runtime/dsh/test/turn-profile-memory.test.mjs（534 行） | 多轮对话：第三轮零命中仍按第一轮场景注入、账本 `profile` 字段随场景切换 |
+| runtime/dsh/test/cep-context.test.mjs（714 行） | `node:http` 桩 CEP + 手写 ctx 桩，桩按 DSH 真源码的强制校验（output 必填、JSON Schema 子集、restrict 只认全局名）拒绝非法输入；含三轮跟随对话用例 |
+| runtime/dsh/test/cep-client.test.mjs（473 行 / 20 例） | 假 fetch：请求头、URL 拼接、错误映射、12 码表 |
+| runtime/dsh/test/spec-switch.test.mjs（807 行 / 4 例） | 两个场景各挂载一次：`timeliness-analysis` 注册 `query_metric`／`query_ontology`／`search_kb`，`complaint-analysis` 只剩 `query_metric`／`search_kb`，差集恰为 `query_ontology` |
 
 cli/、mcp-server/ 与 skills/ 对应 08-CEP平台完整流程案例说明.md 的三条能力通道，覆盖三类使用者：
 
@@ -535,7 +536,7 @@ W6 只做三件事，不新增业务功能：
 | `capability token` 只在 `channel=http` 时使用 | `runtime/src/provider-client.js` 文件头写明 | `mcp`／`cli` 不经 CEP，附带 CEP 票据会让 Provider 误以为鉴权在 CEP 侧，反而放松检查 |
 | 非 `http` 通道必须带非空 `channel_config` | Profile 产物校验 | 只给通道不给描述，运行时知道该用哪种宿主能力却无从接入 |
 
-四条通道在运行时的实现：`runtime/src/channels/mcp.js`（最小 MCP 客户端，NDJSON 帧、连接复用、崩溃自愈）、`cli.js`（只拼参数、命令只能来自 Profile）、`skill.js`（注入稳定段，`invoke()` 一律报错）、`provider-client.js`（按 `channel` 分派与缓存）。第二个宿主侧对应 `runtime-claude/src/mcp-mount.js`，按「工具→Provider→接入端点」两级聚合——实测三个 Provider 聚成**一个** server 条目、**一个**子进程。
+四条通道在运行时的实现：`runtime/src/channels/mcp.js`（最小 MCP 客户端，NDJSON 帧、连接复用、崩溃自愈）、`cli.js`（只拼参数、命令只能来自 Profile）、`skill.js`（注入稳定段，`invoke()` 一律报错）、`provider-client.js`（按 `channel` 分派与缓存）。第二个宿主侧对应 `runtime/claude/src/mcp-mount.js`，按「工具→Provider→接入端点」两级聚合——实测三个 Provider 聚成**一个** server 条目、**一个**子进程。
 
 设计口径见 11-架构设计 V3.2 §3.6；落地数字与未实现项见 09-项目计划 §9.7；案例实跑见 18。
 
@@ -558,8 +559,8 @@ W6 只做三件事，不新增业务功能：
 | 模块 | 是什么 | 规模 |
 | --- | --- | --- |
 | `sdk/spec/` | 语言无关的契约：MountPlan schema、10 组 120 条可执行用例、`DECISIONS.md` 里 D1～D7 七条裁决、`API.md`、改造方案、拆分分析 | 4 份文档 + 1 份 schema + 10 份用例文件 |
-| `sdk-ts/` | TypeScript 实现：七个核心函数、三个适配器助手、MCP／CLI 通道执行器、规范化 JSON 与摘要。纯 ESM，零运行时依赖，无构建步骤 | 14 个文件 4615 行 |
-| `sdk-py/` | 同一份契约的 Python 实现，snake_case 形态，只依赖 `pyyaml` | 15 个文件 4965 行 |
+| `sdk/ts/` | TypeScript 实现：七个核心函数、三个适配器助手、MCP／CLI 通道执行器、规范化 JSON 与摘要。纯 ESM，零运行时依赖，无构建步骤 | 14 个文件 4615 行 |
+| `sdk/py/` | 同一份契约的 Python 实现，snake_case 形态，只依赖 `pyyaml` | 15 个文件 4965 行 |
 
 **中间表示。** `buildMountPlan` 是从 Profile 到 `MountPlan` 的纯函数，13 个字段：`systemPrompt` 与 `stableSections`、按接入端点聚合的 `mcpServers`、`allowedTools`、`skills`、`cliTools`、`toolArguments`、`deniedTools`、`warnings`、`debugEndpoint`。没有一个字段是宿主 API；`translate(plan)` 是唯一与宿主有关的一步，写它就是适配器的全部工作。
 
@@ -596,7 +597,7 @@ W6 只做三件事，不新增业务功能：
 | 命令 | 覆盖 | 实测 |
 | --- | --- | --- |
 | `make sdk-verify` | 120 条契约用例 + Node IO 测试 | 120 通过 / 65 通过 |
-| `make sdk-py-verify` | 120 条契约用例 + Python IO 测试 + 差分测试 | 120 通过 / 102 通过 / 四段逐字节相同 |
+| `make sdk-py-verify` | 160 条契约用例 + Python IO 测试 + 差分测试 | 160 通过 / 119 通过 / 五段逐字节相同 |
 | `make sdk-diff` | 只跑差分测试 | 42 / 240 / 5 / 468，逐字节相同 |
 | `make agentscope-test` | 第三个宿主 | 71 通过 |
 
@@ -610,7 +611,7 @@ W6 只做三件事，不新增业务功能：
 
 **第二，身份是请求头自述，不是真实 IAM。** `X-CEP-Principal` 只校验「有值且非空」，不验签名、不判过期；`PERMISSION_DENIED` 也只在「一个能力域 scope 都没有」这一种情形可达，真实 IAM 下的行级 ACL 拒绝、凭证过期、跨租户越权一条都没覆盖。
 
-**第三，三个 Runtime，但只有一个跑过真实推理。** 参考 Runtime 基于 DSH 内核（0.2.3-alpha.2）；第二个 Runtime（`runtime-claude/`）基于 Claude Agent SDK 0.3.337，它证明的是「同一份 Profile 契约能被一个默认值完全相反的第三方宿主持有并守住白名单」——进程能起、`system/init` 能拿到、MCP server 被报告为 `connected`、工具被加载。第三个（`runtime-agentscope/`，AgentScope 2.0.13）是带自己工具命名约定与权限模型的 Python 宿主；它证明的是接入计划能跨语言边界翻译，不证明模型行为——它的演示用的是一份 85 行的脚本化模型。
+**第三，三个 Runtime，但只有一个跑过真实推理。** 参考 Runtime 基于 DSH 内核（0.2.3-alpha.2）；第二个 Runtime（`runtime/claude/`）基于 Claude Agent SDK 0.3.337，它证明的是「同一份 Profile 契约能被一个默认值完全相反的第三方宿主持有并守住白名单」——进程能起、`system/init` 能拿到、MCP server 被报告为 `connected`、工具被加载。第三个（`runtime/agentscope/`，AgentScope 2.0.13）是带自己工具命名约定与权限模型的 Python 宿主；它证明的是接入计划能跨语言边界翻译，不证明模型行为——它的演示用的是一份 85 行的脚本化模型。
 
 但**真实对话没有跑通**：本机无有效 Anthropic 凭据，`make claude-demo` 在阶段 4 停在 `Not logged in · Please run /login`（`authentication_failed`），Make 目标识别为环境边界并以 `0` 退出。因此「跨宿主端到端语义一致」这类结论仍然没有证据——能说的只有「契约被三个宿主持有」，不能说的照旧不能说。补全 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_BASE_URL` 后重跑即可验证，本仓库不含任何凭据。
 

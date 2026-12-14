@@ -101,11 +101,11 @@ MountPlan（宿主无关，13 个字段，schema 在 sdk/spec/mount-plan.schema.
 
 | 目录 | 是什么 | 文件数 | 行数（`wc -l`） |
 | --- | --- | --- | --- |
-| `sdk-ts/` | Node 实现，纯 ESM JavaScript，零运行时依赖，无构建步骤 | 14 源码 / 9 测试 / 1 脚本 | 4615 源码 / 1372 测试 / 498 脚本 |
-| `sdk-py/` | Python 实现，只依赖 `pyyaml` | 15 包 / 11 测试 / 2 脚本 | 4965 包 / 1668 测试 / 1241 脚本 |
+| `sdk/ts/` | Node 实现，纯 ESM JavaScript，零运行时依赖，无构建步骤 | 14 源码 / 9 测试 / 1 脚本 | 4615 源码 / 1372 测试 / 498 脚本 |
+| `sdk/py/` | Python 实现，只依赖 `pyyaml` | 15 包 / 11 测试 / 2 脚本 | 4965 包 / 1668 测试 / 1241 脚本 |
 | `sdk/spec/` | 语言无关契约：schema、120 条用例、7 条裁决、API 文档、改造方案、拆分分析 | 4 份 md + 1 份 schema + 10 个用例文件 | 1534 md / 5968 json |
 
-`sdk-ts/` 名字里有 ts，但里面没有 TypeScript：源码是 `.js`，既没有 `tsconfig.json` 也没有编译步骤，这正是它能保持零运行时、零构建依赖的方式。它要求 Node 20 以上（见其 `package.json` 的 `engines`）。
+`sdk/ts/` 名字里有 ts，但里面没有 TypeScript：源码是 `.js`，既没有 `tsconfig.json` 也没有编译步骤，这正是它能保持零运行时、零构建依赖的方式。它要求 Node 20 以上（见其 `package.json` 的 `engines`）。
 
 维护两个实现是成本，而且这笔成本是故意付的：Python 宿主没法 import 一个 JavaScript 库，而现有四个宿主里三个是 Python 或混合。另一种方案——一份实现加子进程桥——会把进程边界插在热路径（每次工具调用）正中间，那比重复更糟。
 
@@ -147,7 +147,7 @@ host    = translate(plan)   // mcpServers → 宿主 MCP 配置；allowedTools �
 `translate` 下面全是你的代码，上面全是 SDK 的。下面是对 `127.0.0.1:8010` 上 CEP 服务的真实一次运行，场景 `timeliness-analysis`：
 
 ```js
-// node sdk-ts — imports resolve from sdk-ts/src/index.js
+// #cep-sdk-ts — imports resolve from sdk/ts/src/index.js
 const profile = await fetchProfile({
   cepBaseUrl: 'http://127.0.0.1:8010',
   scene: 'timeliness-analysis',
@@ -238,8 +238,8 @@ Profile 不只说明「有什么」，还说明「怎么连」。总得有人真
 | `sdk/spec/REFACTOR-PLAN.md` | 391 | 把两个宿主搬到 SDK 上的改造，逐个文件 |
 | `sdk/spec/mount-plan.schema.json` | — | `MountPlan` 唯一的结构真相 |
 | `sdk/spec/cases/*.json` | 10 个文件 | 10 组、120 条用例 |
-| `sdk-ts/src/` | 4615 | 适配器只该 import `index.js` 这一个入口 |
-| `sdk-py/sdk_py/` | 4965 | 同一套接口，snake_case 命名 |
+| `sdk/ts/src/` | 4615 | 适配器只该 import `index.js` 这一个入口 |
+| `sdk/py/cep_sdk_py/` | 4965 | 同一套接口，snake_case 命名 |
 
 用例分组与条数：`prompt-assembly` 15、`channel-dispatch` 23、`server-aggregation` 9、`argument-merge` 10、`argument-filter` 10、`strip-declarative` 3、`allowlist` 7、`ledger-record` 12、`profile-validation` 5、`shared-helpers` 26。
 
@@ -249,8 +249,8 @@ Profile 不只说明「有什么」，还说明「怎么连」。总得有人真
 
 | 目标 | 它跑什么 | 实测结果 |
 | --- | --- | --- |
-| `make sdk-verify` | 120 条契约用例 + 65 条 IO 测试（Node） | 120 通过 / 65 tests，65 pass，0 fail |
-| `make sdk-py-verify` | 120 条契约用例 + 102 条 pytest + 差分四段 | 120 通过 / 102 passed / 四段全等 |
+| `make sdk-verify` | 160 条契约用例 + 80 条 IO 测试（Node） | 160 通过 / 80 tests，80 pass，0 fail |
+| `make sdk-py-verify` | 160 条契约用例 + 119 条 pytest + 差分五段 | 160 通过 / 119 通过 / 五段全等 |
 | `make sdk-cases` | 只跑契约用例，两侧都跑，用例数下限 120 | 低于 120 直接失败 |
 | `make sdk-diff` | 差分测试（A/B/C/D） | 42 / 240 / 5 / 468 全部逐字节相同 |
 
@@ -261,8 +261,8 @@ Profile 不只说明「有什么」，还说明「怎么连」。总得有人真
 调试适配器时想只跑某一组，直接调 harness 而不走 make 目标——两侧认同一个 `--group` 开关：
 
 ```bash
-cd sdk-ts && node scripts/run-cases.mjs --group shared-helpers     # 26 条，只跑这一组
-cd sdk-py && python scripts/run_cases.py --group shared-helpers
+cd sdk/ts && node scripts/run-cases.mjs --group shared-helpers     # 26 条，只跑这一组
+cd sdk/py && python scripts/run_cases.py --group shared-helpers
 ```
 
 用例红了，harness 会打印用例 id、输入，以及与 `expect` 的差异。注意比对是**子集**语义：`expect` 里出现哪些键就比哪些——这让每条用例只锁它要证明的那部分；也正因如此，空 `expect` 会被直接拒绝（`API.md` §1.6）：空子集匹配一切，一条空 `expect` 是一条永远不会失败的测试。
@@ -283,13 +283,13 @@ cd sdk-py && python scripts/run_cases.py --group shared-helpers
 
 浮动取决于两件事：宿主有没有现成的权限上下文（有则省约 50 行）、有没有「工具即函数」的执行形态（有则省约 40 行）。三个宿主里 AgentScope 最贵，因为它没有「只接工具」的运行时形态——你得自己造 agent——而且它的 schema 校验发生在中间件**之前**。
 
-改造后的宿主规模，非注释行，三个宿主同一口径。数字出处：这些是改造完成后记录的数值（项目计划与 `runtime-agentscope/README.md`）。`runtime/`（2218）与 `runtime-agentscope/`（557）用「非空、非注释、不含测试」的口径可以精确复现；`runtime-claude/` 正在被并行修改，那个数会继续变：
+改造后的宿主规模，非注释行，三个宿主同一口径。数字出处：这些是改造完成后记录的数值（项目计划与 `runtime/agentscope/README.md`）。`runtime/`（2218）与 `runtime/agentscope/`（557）用「非空、非注释、不含测试」的口径可以精确复现；`runtime/claude/` 正在被并行修改，那个数会继续变：
 
 | 宿主 | 行数 | 说明 |
 | --- | --- | --- |
 | `runtime/`（DSH） | 2218 | 含场景解析、CEP 客户端、能力层等宿主内建件 |
-| `runtime-claude/` | 989 | 含一份 SDK 现已取代的本地 Profile 客户端 |
-| `runtime-agentscope/` | 557 | 不含 85 行测试替身 scripted model |
+| `runtime/claude/` | 989 | 含一份 SDK 现已取代的本地 Profile 客户端 |
+| `runtime/agentscope/` | 557 | 不含 85 行测试替身 scripted model |
 
 三块助手下沉进 SDK 之后，行数只降了一点：AgentScope 592 → 557，DSH 2221 → 2218，Claude 1006 → 989。这是诚实的实测，也正是要点：**SDK 的价值不是它删掉的行数，是它删掉的分歧。** 它删掉的是第二、第三、第四次把块数组、裸名和默认参数写错的机会。
 

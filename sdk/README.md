@@ -101,11 +101,11 @@ Two of the seven core functions are allowed to touch the world: `fetchProfile` (
 
 | Directory | What it is | Files | Lines (`wc -l`) |
 | --- | --- | --- | --- |
-| `sdk-ts/` | Node implementation, plain ESM JavaScript, zero runtime dependencies, no build step | 14 src / 9 test / 1 script | 4615 src / 1372 test / 498 script |
-| `sdk-py/` | Python implementation, depends on `pyyaml` only | 15 pkg / 11 test / 2 script | 4965 pkg / 1668 test / 1241 script |
+| `sdk/ts/` | Node implementation, plain ESM JavaScript, zero runtime dependencies, no build step | 14 src / 9 test / 1 script | 4615 src / 1372 test / 498 script |
+| `sdk/py/` | Python implementation, depends on `pyyaml` only | 15 pkg / 11 test / 2 script | 4965 pkg / 1668 test / 1241 script |
 | `sdk/spec/` | Language-neutral contract: schema, 120 cases, 7 rulings, API doc, refactor plan, decomposition analysis | 4 md + 1 schema + 10 case files | 1534 md / 5968 json |
 
-`sdk-ts/` is named `ts` but contains no TypeScript: the sources are `.js` files and there is no `tsconfig.json` and no compile step, which is how it stays at zero runtime and zero build dependencies. It requires Node 20 or newer (`engines` in its `package.json`).
+`sdk/ts/` is named `ts` but contains no TypeScript: the sources are `.js` files and there is no `tsconfig.json` and no compile step, which is how it stays at zero runtime and zero build dependencies. It requires Node 20 or newer (`engines` in its `package.json`).
 
 Keeping two implementations is a cost, and it is paid deliberately: a Python host cannot import a JavaScript library, and three of the four existing hosts are Python or mixed. The alternative — one implementation plus a subprocess bridge — would put a process boundary in the middle of the hot path (every tool call), which is worse than the duplication.
 
@@ -147,7 +147,7 @@ host    = translate(plan)   // mcpServers → host MCP config, allowedTools → 
 Everything below `translate` is your code; everything above it is the SDK's. A real run against the CEP service on `127.0.0.1:8010`, with the `timeliness-analysis` scene:
 
 ```js
-// node sdk-ts — imports resolve from sdk-ts/src/index.js
+// #cep-sdk-ts — imports resolve from sdk/ts/src/index.js
 const profile = await fetchProfile({
   cepBaseUrl: 'http://127.0.0.1:8010',
   scene: 'timeliness-analysis',
@@ -238,8 +238,8 @@ Adapters that use these do not re-implement transport, and a fourth host inherit
 | `sdk/spec/REFACTOR-PLAN.md` | 391 | The refactor that moved both hosts onto the SDK, file by file |
 | `sdk/spec/mount-plan.schema.json` | — | The single structural truth for `MountPlan` |
 | `sdk/spec/cases/*.json` | 10 files | 120 cases in 10 groups |
-| `sdk-ts/src/` | 4615 | `index.js` is the only entry point an adapter should import |
-| `sdk-py/sdk_py/` | 4965 | Same surface, snake_case names |
+| `sdk/ts/src/` | 4615 | `index.js` is the only entry point an adapter should import |
+| `sdk/py/cep_sdk_py/` | 4965 | Same surface, snake_case names |
 
 The case groups and their sizes: `prompt-assembly` 15, `channel-dispatch` 23, `server-aggregation` 9, `argument-merge` 10, `argument-filter` 10, `strip-declarative` 3, `allowlist` 7, `ledger-record` 12, `profile-validation` 5, `shared-helpers` 26.
 
@@ -249,8 +249,8 @@ Four make targets. Run them before you trust any adapter, including your own:
 
 | Target | What it runs | Measured result |
 | --- | --- | --- |
-| `make sdk-verify` | 120 contract cases + 65 IO tests (Node) | 120 passed / 65 tests, 65 pass, 0 fail |
-| `make sdk-py-verify` | 120 contract cases + 102 pytest + the differential segments | 120 passed / 102 passed / four segments identical |
+| `make sdk-verify` | 160 contract cases + 80 IO tests (Node) | 160 passed / 80 tests, 80 pass, 0 fail |
+| `make sdk-py-verify` | 160 contract cases + 119 pytest + the differential segments | 160 passed / 119 passed / five segments identical |
 | `make sdk-cases` | Contract cases only, both sides, with a case-count floor of 120 | fails if the count drops below 120 |
 | `make sdk-diff` | The differential test (A/B/C/D) | 42 / 240 / 5 / 468 all byte-identical |
 
@@ -261,8 +261,8 @@ The case-count floors (`SDK_MIN_CASES ?= 120`, `SDK_MIN_TESTS ?= 65`) exist beca
 To iterate on one group while you are debugging an adapter, run the harness directly instead of the make target — both sides accept the same `--group` flag:
 
 ```bash
-cd sdk-ts && node scripts/run-cases.mjs --group shared-helpers     # 26 cases, this group only
-cd sdk-py && python scripts/run_cases.py --group shared-helpers
+cd sdk/ts && node scripts/run-cases.mjs --group shared-helpers     # 26 cases, this group only
+cd sdk/py && python scripts/run_cases.py --group shared-helpers
 ```
 
 When a case fails, the harness prints the case id, the input and the diff against `expect`. Note the comparison is a **subset** assertion: only the keys present in `expect` are compared, which is what keeps each case readable — and it is also why an empty `expect` is rejected outright rather than passed (§1.6 of `API.md`): an empty subset matches everything, so an empty `expect` is a test that can never fail.
@@ -283,13 +283,13 @@ A fourth host is **450~600 non-comment lines**, not 200. The original target in 
 
 The range depends on two things: whether the host ships a permission context (saves ~50 lines) and whether it has a "tool is a function" execution form (saves ~40 lines). AgentScope is the most expensive of the three because it has no "tools only" runtime shape — you have to build an agent — and because its schema validation runs *before* middleware.
 
-Host sizes after the refactor, non-comment lines, same counting rule for all three. Provenance: these are the figures recorded after the refactor (in the project plan and in `runtime-agentscope/README.md`). `runtime/` (2218) and `runtime-agentscope/` (557) reproduce exactly under the counting rule — non-blank, non-comment, tests excluded; `runtime-claude/` is under active edit in the working tree, so expect its number to move:
+Host sizes after the refactor, non-comment lines, same counting rule for all three. Provenance: these are the figures recorded after the refactor (in the project plan and in `runtime/agentscope/README.md`). `runtime/` (2218) and `runtime/agentscope/` (557) reproduce exactly under the counting rule — non-blank, non-comment, tests excluded; `runtime/claude/` is under active edit in the working tree, so expect its number to move:
 
 | Host | Lines | Note |
 | --- | --- | --- |
 | `runtime/` (DSH) | 2218 | includes scene resolution, CEP client, capability layer |
-| `runtime-claude/` | 989 | includes a local Profile client the SDK now replaces |
-| `runtime-agentscope/` | 557 | excludes the 85-line scripted model used as a test double |
+| `runtime/claude/` | 989 | includes a local Profile client the SDK now replaces |
+| `runtime/agentscope/` | 557 | excludes the 85-line scripted model used as a test double |
 
 The three helpers moved into the SDK removed very few lines — AgentScope went from 592 to 557, DSH from 2221 to 2218, Claude from 1006 to 989. That is the honest measurement, and it is the point: **the SDK's value is not the lines it removes, it is the divergences it removes.** What it removes is the second, third and fourth chance to get the block array, the bare name and the default arguments wrong.
 

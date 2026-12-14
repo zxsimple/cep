@@ -18,7 +18,7 @@ VENV := $(CURDIR)/service/.venv
 SERVICE := $(CURDIR)/service
 CONFIG_DIR := $(CURDIR)/config
 # 参考 Agent Runtime 是独立产品：运行时包在 runtime/，隔离 DSH_HOME 在本目录下。
-RT := $(CURDIR)/runtime
+RT := $(CURDIR)/runtime/dsh
 CEP_HOME := $(CURDIR)/.cep-runtime
 # 宿主 DSH 的路径优先取环境变量，缺省回落到本机安装位置（也可在命令行覆盖）。
 DSH_RUNTIME_BIN ?= $(or $(DSH_NODE_EXECUTABLE),/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness)
@@ -122,7 +122,7 @@ client-verify: ## 客户端完整校验（漂移检查 + 类型检查 + 测试�
 # 说明：runtime-* 目标服务于独立 Runtime 产品，不依赖 desktop profile，
 # 也不读写用户真实的 ~/.dsh；一切隔离在 $(CEP_HOME)。
 runtime-install: ## 安装隔离 Runtime（profile + pnpm install + 装配校验）
-	@cd "$(CURDIR)/runtime" && PATH=$(NODE_BIN):$$PATH "$(NODE)" scripts/install.mjs
+	@cd "$(CURDIR)/runtime/dsh" && PATH=$(NODE_BIN):$$PATH "$(NODE)" scripts/install.mjs
 
 runtime-dump: ## 打印 cep-runtime profile 的装配树（dump-config）
 	@DSH_HOME="$(CEP_HOME)" $(CEP_CLI) --dump-config
@@ -142,13 +142,13 @@ runtime-check: ## 校验装配树含 cep-context 与 sdk-jsonrpc-server（缺则
 	echo "装配断言通过。"
 
 runtime-test: ## 运行 Runtime 测试（含用例数守卫与退出码传播）
-	@cd "$(CURDIR)/runtime" && PATH=$(NODE_BIN):$$PATH "$(NODE)" scripts/run-tests.mjs
+	@cd "$(CURDIR)/runtime/dsh" && PATH=$(NODE_BIN):$$PATH "$(NODE)" scripts/run-tests.mjs
 
 # 真内核冒烟：runtime-check 只证明装配树里有两行字，本目标证明这套装配真的能起来，
 # 且内核真的接受 initialize 握手。DSH_HOME 一律钉到隔离 home，避免污染真实 ~/.dsh。
 # DSH_NODE_EXECUTABLE 与 DSH_INSTALL_DIR 必须显式传入：脚本按既定契约不猜宿主路径。
 runtime-smoke: ## 真内核冒烟：拉起 profile 跑 JSON-RPC 握手，失败即退出 1
-	@cd "$(CURDIR)/runtime" && \
+	@cd "$(CURDIR)/runtime/dsh" && \
 		DSH_HOME="$(CEP_HOME)" \
 		DSH_NODE_EXECUTABLE="$(DSH_RUNTIME_BIN)" \
 		DSH_INSTALL_DIR="$(DSH_RUNTIME_LIB)" \
@@ -169,13 +169,13 @@ runtime-verify: ## Runtime 完整校验（装配断言 + 真内核冒烟 + 单�
 	@echo "Runtime 校验全部通过：装配断言、真内核握手、单元测试。"
 
 # ---- Claude Agent SDK Runtime ----------------------------------------
-# 说明：runtime-claude 是与 runtime/（DSH 宿主）并列的第二套 Runtime，宿主不同
+# 说明：runtime/claude 是与 runtime/dsh（DSH 宿主）并列的第二套 Runtime，宿主不同
 # （Claude Agent SDK 的 CLI 子进程）、接入方式相同（都按 Profile 的 channel_config
 # 用宿主自己的 MCP 客户端直连 Provider）、共用同一份 Profile 契约。
 # 它自带 pnpm 依赖，因此必须先 claude-install，不能像 runtime/ 那样零依赖跑。
-CLAUDE_RT := $(CURDIR)/runtime-claude
+CLAUDE_RT := $(CURDIR)/runtime/claude
 
-claude-install: ## 安装 Claude Runtime 依赖（runtime-claude 下 pnpm install）
+claude-install: ## 安装 Claude Runtime 依赖（runtime/claude 下 pnpm install）
 	@cd "$(CLAUDE_RT)" && PATH=$(NODE_BIN):$$PATH "$(NODE)" "$(PNPM)" install
 
 claude-test: ## 运行 Claude Runtime 测试（node:test，含用例数守卫）
@@ -238,9 +238,9 @@ claude-verify: ## Claude Runtime 完整校验（安装 + 测试 + 演示，演�
 #      要跑具体子命令请直接执行 node src/main.js <子命令>，或加 CEPCTL_ARGS：# ---- CEP SDK ----------------------------------------------------------
 # SDK 是宿主无关的消费层，两个 Runtime 的改造依赖它先绿。
 # 契约用例是双语言实现等价的唯一判据，因此单列一个目标，失败时一眼看出是契约漂移。
-SDK := $(CURDIR)/sdk-ts
-SDK_MIN_CASES ?= 120
-SDK_MIN_TESTS ?= 65
+SDK := $(CURDIR)/sdk/ts
+SDK_MIN_CASES ?= 160
+SDK_MIN_TESTS ?= 80
 
 sdk-cases: ## 跑 SDK 契约用例（语言无关，含用例数守卫）
 	@cd "$(SDK)" && out=$$($(NODE) scripts/run-cases.mjs 2>&1); code=$$?; \
@@ -269,9 +269,9 @@ sdk-verify: ## SDK 完整校验（TS 契约用例 + IO 测试）
 
 # ---- SDK 的 Python 实现 --------------------------------------------------
 # 与 TS 版跑同一批契约用例；差分测试才是「两个实现等价」的硬证据。
-# Python 实现放在独立 venv 之外也行，但必须能 import sdk_py 与 pyyaml。
-SDKPY := $(CURDIR)/sdk-py
-AS_VENV ?= $(CURDIR)/runtime-agentscope/.venv
+# Python 实现放在独立 venv 之外也行，但必须能 import cep_sdk_py 与 pyyaml。
+SDKPY := $(CURDIR)/sdk/py
+AS_VENV ?= $(CURDIR)/runtime/agentscope/.venv
 # 能 import agentscope 的解释器。CI 里由 setup-python 装到系统解释器，
 # 本地可以指向一个装了 agentscope 的 venv。
 AS_PYTHON ?= $(if $(wildcard $(AS_VENV)/bin/python),$(AS_VENV)/bin/python,$(PY))
@@ -314,11 +314,25 @@ sdk-py-verify: ## Python 侧完整校验（契约用例 + IO 测试 + 差分）
 	@$(MAKE) --no-print-directory sdk-diff
 
 # ---- 第三个宿主：AgentScope ----------------------------------------------
-agentscope-test: ## 跑 AgentScope 适配器测试（pytest，需要能 import agentscope）
-	@cd "$(CURDIR)/runtime-agentscope" && $(AS_PYTHON) -m pytest
+# 守卫统计「通过 + 跳过」的总数，而不是只数通过。
+# 理由：宿主接线那 6 条在没有 node 时会 skip，属于合理的环境降级；
+# 但如果是测试文件没被发现（glob 写错、目录改名），总数会明显下降——
+# 那才是这个守卫要抓的东西。只数通过数会把「跳过了」和「丢了」混为一谈。
+AS_MIN_TESTS ?= 77
+
+agentscope-test: ## 跑 AgentScope 适配器测试（pytest，含用例数守卫）
+	@cd "$(CURDIR)/runtime/agentscope" && out=$$($(AS_PYTHON) -m pytest 2>&1); code=$$?; \
+	echo "$$out" | tail -6; \
+	if [ "$$code" -ne 0 ]; then exit $$code; fi; \
+	passed=$$(echo "$$out" | sed -n 's/^[0-9][0-9]* passed.*/&/p' | grep -oE '^[0-9]+' | tail -1); \
+	skipped=$$(echo "$$out" | grep -oE '[0-9]+ skipped' | grep -oE '^[0-9]+' | tail -1); \
+	passed=$${passed:-0}; skipped=$${skipped:-0}; total=$$((passed + skipped)); \
+	if [ "$$total" -lt "$(AS_MIN_TESTS)" ]; then \
+		echo "AgentScope 用例数 $$total（通过 $$passed + 跳过 $$skipped）低于下限 $(AS_MIN_TESTS)，疑似测试文件未被发现"; exit 1; fi; \
+	echo "AgentScope 测试通过：$$passed 条，跳过 $$skipped 条（合计 $$total，下限 $(AS_MIN_TESTS)）"
 
 agentscope-demo: ## 跑 AgentScope 端到端演示（不需要 LLM 凭据）
-	@cd "$(CURDIR)/runtime-agentscope" && $(AS_PYTHON) scripts/demo.py
+	@cd "$(CURDIR)/runtime/agentscope" && $(AS_PYTHON) scripts/demo.py
 
 
 #         make cepctl CEPCTL_ARGS="health"

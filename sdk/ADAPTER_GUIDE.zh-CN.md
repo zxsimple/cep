@@ -4,7 +4,7 @@
 
 本文是 [README.zh-CN.md](README.zh-CN.md) 的操作版。读它之前请先看过那份文档的 §2（中间表示）；读完这七步，你手上会有一个真的接上了的宿主。每一步的结尾都有一个你能跑、能看的东西，全文没有一处要求你「相信描述」。
 
-凡是出现代码的地方，两种实现都给：`sdk-ts`（Node）与 `sdk-py`（Python）。两者接口同形，只是 `camelCase` 与 `snake_case` 的区别，挑你的宿主会说的那种，另一种跳过即可。
+凡是出现代码的地方，两种实现都给：`sdk/ts`（Node）与 `sdk/py`（Python）。两者接口同形，只是 `camelCase` 与 `snake_case` 的区别，挑你的宿主会说的那种，另一种跳过即可。
 
 最终产出：一个 450~600 行非注释的适配器。它能拉 Profile、编译计划、翻译成本宿主原生配置、注入提示词、在工具调用处做闸门与改写、写账本记录，并能证明挂载之后它没有再回源。
 
@@ -34,8 +34,8 @@
 ## 1. 第一步 —— 拉 Profile
 
 ```js
-// sdk-ts
-import { fetchProfile } from '../sdk-ts/src/index.js'
+// @cep/cep-sdk-ts
+import { fetchProfile } from '../sdk/ts/src/index.js'
 
 const profile = await fetchProfile({
   cepBaseUrl: 'http://127.0.0.1:8010',
@@ -49,7 +49,7 @@ console.log(profile.source, profile.etag, profile.stale)   // network | revalida
 
 ```python
 # sdk-py — synchronous, unlike the Node version which returns a Promise
-import sdk_py as sdk
+import cep_sdk_py as sdk
 
 profile = sdk.fetch_profile({
     'cepBaseUrl': 'http://127.0.0.1:8010',
@@ -201,7 +201,7 @@ DSH 全局注册一次工具，再对每个 agent 施加白名单；施加失败
 ### 3.2 Claude Agent SDK：options 对象
 
 ```js
-// runtime-claude/src/mcp-mount.js
+// runtime/claude/src/mcp-mount.js
 function toHostServer(entry) {
   if (entry.transport === 'http') return { type: 'http', url: entry.url, headers: pickStrings(entry.headers) }
   return { type: 'stdio', command: entry.command, args: entry.args.slice(), env: pickStrings(entry.env) }
@@ -215,7 +215,7 @@ for (const name of Object.keys(plan.mcpServers)) servers[name] = toHostServer(pl
 ### 3.3 AgentScope：自己装配 Toolkit
 
 ```python
-# runtime-agentscope/runtime_agentscope/mcp_mount.py
+# runtime/agentscope/runtime_agentscope/mcp_mount.py
 return StdioMCPConfig(
     type='stdio_mcp',
     command=entry['command'],
@@ -282,7 +282,7 @@ for (const warning of loaded.warnings) logger.warn(warning)
 ### 5.1 闸门：`isToolAllowed`
 
 ```js
-import { isToolAllowed } from '../sdk-ts/src/index.js'
+import { isToolAllowed } from '../sdk/ts/src/index.js'
 
 const verdict = isToolAllowed(plan, toolName)   // toolName may be mcp__server__tool or tool
 if (!verdict.allowed) return { behavior: 'deny', message: verdict.reason }
@@ -339,7 +339,7 @@ MCP 的 `inputSchema` 是 `additionalProperties: false`，所以一个被当成�
 ### 5.3 结果取文本：`extractToolResultText`
 
 ```js
-import { extractToolResultText } from '../sdk-ts/src/index.js'
+import { extractToolResultText } from '../sdk/ts/src/index.js'
 const text = extractToolResultText(hostResult)   // string | block array | {content} | {output} | {text}
 ```
 
@@ -514,9 +514,9 @@ decoupled = false | checks = mounted=false spec_hash_present=false no_context_re
 | 宿主 | 入口 | 读它学什么 | 非注释行数 |
 | --- | --- | --- | --- |
 | DSH | `runtime/src/index.js` | 分段注册提示词、`tools.restrict` 白名单、消息级账本 | 2218 |
-| Claude Agent SDK | `runtime-claude/src/mcp-mount.js` | 四层权限模型、用 `canUseTool` 同时做闸门+过滤+默认参数 | 989 |
-| AgentScope | `runtime-agentscope/runtime_agentscope/` | 手装 Toolkit、`ToolMiddlewareBase.on_tool_call`、`enable_tools` 不是安全边界 | 557 |
+| Claude Agent SDK | `runtime/claude/src/mcp-mount.js` | 四层权限模型、用 `canUseTool` 同时做闸门+过滤+默认参数 | 989 |
+| AgentScope | `runtime/agentscope/runtime_agentscope/` | 手装 Toolkit、`ToolMiddlewareBase.on_tool_call`、`enable_tools` 不是安全边界 | 557 |
 
-这些行数是改造完成后记录在项目计划里的数值；DSH 与 AgentScope 两个数用「非空、非注释」口径可以精确复现，而 `runtime-claude/` 正在被并行修改，会继续变。
+这些行数是改造完成后记录在项目计划里的数值；DSH 与 AgentScope 两个数用「非空、非注释」口径可以精确复现，而 `runtime/claude/` 正在被并行修改，会继续变。
 
 如果你要接一个全新的宿主，先读 AgentScope 那份：它最小，原生支持最少，而它里面每个变通都注明了宿主为什么要求这么做。

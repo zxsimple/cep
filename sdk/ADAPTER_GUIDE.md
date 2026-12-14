@@ -4,7 +4,7 @@
 
 This is the operational companion to [README.md](README.md). It assumes you have read §2 of that document (the intermediate representation) and want to actually connect a host. Every step below ends with something you can run and inspect; nothing here asks you to trust a description.
 
-Where code appears, both implementations are given: `sdk-ts` (Node) and `sdk-py` (Python). They have the same surface — `camelCase` vs `snake_case` — so pick the one your host speaks and ignore the other.
+Where code appears, both implementations are given: `sdk/ts` (Node) and `sdk/py` (Python). They have the same surface — `camelCase` vs `snake_case` — so pick the one your host speaks and ignore the other.
 
 What you will end up with: an adapter of 450~600 non-comment lines that fetches a Profile, compiles it, translates it into your host's native configuration, injects the prompt, gates and rewrites tool calls, writes a ledger record, and can prove it stopped talking to CEP after mount.
 
@@ -32,8 +32,8 @@ The three hosts that exist today take three different shapes. Find yours in this
 ## 1. Step 1 — Fetch the Profile
 
 ```js
-// sdk-ts
-import { fetchProfile } from '../sdk-ts/src/index.js'
+// @cep/cep-sdk-ts
+import { fetchProfile } from '../sdk/ts/src/index.js'
 
 const profile = await fetchProfile({
   cepBaseUrl: 'http://127.0.0.1:8010',
@@ -47,7 +47,7 @@ console.log(profile.source, profile.etag, profile.stale)   // network | revalida
 
 ```python
 # sdk-py — synchronous, unlike the Node version which returns a Promise
-import sdk_py as sdk
+import cep_sdk_py as sdk
 
 profile = sdk.fetch_profile({
     'cepBaseUrl': 'http://127.0.0.1:8010',
@@ -199,7 +199,7 @@ DSH registers tools globally once and applies the allowlist per agent; a failure
 ### 3.2 Claude Agent SDK: options object
 
 ```js
-// runtime-claude/src/mcp-mount.js
+// runtime/claude/src/mcp-mount.js
 function toHostServer(entry) {
   if (entry.transport === 'http') return { type: 'http', url: entry.url, headers: pickStrings(entry.headers) }
   return { type: 'stdio', command: entry.command, args: entry.args.slice(), env: pickStrings(entry.env) }
@@ -213,7 +213,7 @@ The only real translation is `transport` → `type`; the field names differ, the
 ### 3.3 AgentScope: toolkit assembled by hand
 
 ```python
-# runtime-agentscope/runtime_agentscope/mcp_mount.py
+# runtime/agentscope/runtime_agentscope/mcp_mount.py
 return StdioMCPConfig(
     type='stdio_mcp',
     command=entry['command'],
@@ -280,7 +280,7 @@ If the Profile declares no tools, the tool section is not empty — it says the 
 ### 5.1 The gate: `isToolAllowed`
 
 ```js
-import { isToolAllowed } from '../sdk-ts/src/index.js'
+import { isToolAllowed } from '../sdk/ts/src/index.js'
 
 const verdict = isToolAllowed(plan, toolName)   // toolName may be mcp__server__tool or tool
 if (!verdict.allowed) return { behavior: 'deny', message: verdict.reason }
@@ -337,7 +337,7 @@ MCP `inputSchema` is `additionalProperties: false`, so a declarative key sent as
 ### 5.3 The result text: `extractToolResultText`
 
 ```js
-import { extractToolResultText } from '../sdk-ts/src/index.js'
+import { extractToolResultText } from '../sdk/ts/src/index.js'
 const text = extractToolResultText(hostResult)   // string | block array | {content} | {output} | {text}
 ```
 
@@ -512,9 +512,9 @@ Two facts are per-deployment and must be configuration, not constants: `cepBaseU
 | Host | Entry point | Study it for | Lines (non-comment) |
 | --- | --- | --- | --- |
 | DSH | `runtime/src/index.js` | sectioned prompt registration, `tools.restrict` allowlist, message-level ledger | 2218 |
-| Claude Agent SDK | `runtime-claude/src/mcp-mount.js` | the four-layer permission model, `canUseTool` as gate + filter + defaults | 989 |
-| AgentScope | `runtime-agentscope/runtime_agentscope/` | hand-built toolkit, `ToolMiddlewareBase.on_tool_call`, `enable_tools` not being a security boundary | 557 |
+| Claude Agent SDK | `runtime/claude/src/mcp-mount.js` | the four-layer permission model, `canUseTool` as gate + filter + defaults | 989 |
+| AgentScope | `runtime/agentscope/runtime_agentscope/` | hand-built toolkit, `ToolMiddlewareBase.on_tool_call`, `enable_tools` not being a security boundary | 557 |
 
-The line counts are the post-refactor figures recorded in the project plan; the DSH and AgentScope numbers reproduce exactly with non-blank, non-comment counting, while `runtime-claude/` is under active edit and will move.
+The line counts are the post-refactor figures recorded in the project plan; the DSH and AgentScope numbers reproduce exactly with non-blank, non-comment counting, while `runtime/claude/` is under active edit and will move.
 
 Read the AgentScope one first if you are wiring a fresh host: it is the smallest, it had the least native support, and every workaround it contains is annotated with why the host required it.

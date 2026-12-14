@@ -199,9 +199,9 @@ SDK 的接入计划里，`cliTools[].argsTemplate` 当前只接字符串。Profi
 
 ### 一、sdk-ts 不是 TypeScript
 
-本仓库与计划文档里多次写「TypeScript 核心」。实测：`sdk-ts/src` 下是 14 个 `.js` 文件（ESM），没有 `tsconfig.json`，没有编译步骤。
+本仓库与计划文档里多次写「TypeScript 核心」。实测：`sdk/ts/src` 下是 14 个 `.js` 文件（ESM），没有 `tsconfig.json`，没有编译步骤。
 
-目录名里的 `ts` 指的是「TS 那一侧」（与 `sdk-py` 相对），不是语言。准确说法是 **plain ESM JavaScript，零运行时依赖，无构建步骤**。
+目录名里的 `ts` 指的是「TS 那一侧」（与 `sdk/py` 相对），不是语言。准确说法是 **plain ESM JavaScript，零运行时依赖，无构建步骤**。
 
 真正用 TypeScript 的是 `client/`（`types.generated.ts`、`tsc --noEmit`）。两者别混。
 

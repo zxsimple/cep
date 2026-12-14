@@ -90,7 +90,7 @@
 ### 1.4 读完之后你应该能做成什么
 
 1. 用 8 个步骤写出一套能跑的最小 Runtime（本文第三章，配套 `examples/minimal-agent/` 可运行骨架）；
-2. 看懂 `runtime/`（DSH）与 `runtime-claude/`（Claude Agent SDK）为什么长得不像，以及哪些地方**故意**不像（本文第四章）；
+2. 看懂 `runtime/`（DSH）与 `runtime/claude/`（Claude Agent SDK）为什么长得不像，以及哪些地方**故意**不像（本文第四章）；
 3. 接第三个宿主时，有一张按问题组织的检查清单可以逐条过（本文第五章）。
 
 ---
@@ -448,7 +448,7 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
     // DSH 侧：白名单
     agent.ctx.tools.restrict({ allow: allowedToolNames })
 
-**验收方式**：拿一个宿主自带工具名去试探，必须被拒绝。真实输出（`runtime-claude` 的权限层实跑）：
+**验收方式**：拿一个宿主自带工具名去试探，必须被拒绝。真实输出（`runtime/claude` 的权限层实跑）：
 
     tools=[]  permissionMode=dontAsk
     disallowedTools=Bash,BashOutput,KillShell,Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,WebFetch,WebSearch,Task,Agent,TodoWrite,AskUserQuestion
@@ -665,7 +665,7 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
 
 ### 4.1 逐项对照
 
-| 维度 | `runtime/`（DSH 宿主） | `runtime-claude/`（Claude Agent SDK） |
+| 维度 | `runtime/`（DSH 宿主） | `runtime/claude/`（Claude Agent SDK） |
 | --- | --- | --- |
 | **宿主** | DeepSeek Harness 内核（Cordis 插件） | Claude Agent SDK 自带 CLI 子进程 |
 | **接入方式** | 插件：`export const inject = ['systemPrompt', 'tools']`，`apply(ctx, config)` 里注册 | 库：`query({ options })`，选项对象一次给全 |
@@ -677,9 +677,9 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
 | **复用了什么** | — | **只复用契约，不复用代码**：`profile-client`、`system-prompt`、`mcp-mount`、`manifest-ledger` 各写一份 |
 | **为什么没复用** | — | 一套装不上不能把另一套带崩。抽公共包之后，两个 Runtime 就从「独立验证」退化成「同一份代码的两个壳」，宿主中立的证据随之消失；而且改 A 会顺手改坏 B |
 
-两个 Runtime 的模块本身都**不把主体代传给 Provider**：实测 DSH 侧子进程日志里的主体是 mcp-server 自己的缺省值 `sub:u-mcp@sf`，而 Claude 侧在不注入 `providerEnv` 时 `servers[].env` 里只有 `PATH` 与 `HOME`（见 §4.3 的真实输出）。主体是否下发由调用方决定——`runtime-claude/scripts/demo.mjs` 就经 `providerEnv` 显式下发了 `CEP_BASE_URL`／`CEP_PRINCIPAL`／`CEP_SCOPES`。身份边界留在 Provider 侧，是「Runtime 不代取数据」这条原则在凭据上的延续。
+两个 Runtime 的模块本身都**不把主体代传给 Provider**：实测 DSH 侧子进程日志里的主体是 mcp-server 自己的缺省值 `sub:u-mcp@sf`，而 Claude 侧在不注入 `providerEnv` 时 `servers[].env` 里只有 `PATH` 与 `HOME`（见 §4.3 的真实输出）。主体是否下发由调用方决定——`runtime/claude/scripts/demo.mjs` 就经 `providerEnv` 显式下发了 `CEP_BASE_URL`／`CEP_PRINCIPAL`／`CEP_SCOPES`。身份边界留在 Provider 侧，是「Runtime 不代取数据」这条原则在凭据上的延续。
 
-依赖形态的差别值得单独说：`runtime/` **零依赖**（`node` 直接跑），`runtime-claude/` **有 pnpm 依赖**（`@anthropic-ai/claude-agent-sdk@0.3.337`）。如果共享代码，零依赖那套就被迫背上 SDK 的安装风险——这正是「互不 import」的工程理由，不只是方法论洁癖。
+依赖形态的差别值得单独说：`runtime/` **零依赖**（`node` 直接跑），`runtime/claude/` **有 pnpm 依赖**（`@anthropic-ai/claude-agent-sdk@0.3.337`）。如果共享代码，零依赖那套就被迫背上 SDK 的安装风险——这正是「互不 import」的工程理由，不只是方法论洁癖。
 
 ### 4.2 DSH 侧：关键骨架 + 真实输出
 
@@ -731,7 +731,7 @@ DSH 侧的落点不同但语义一致：`agent/created` 时调 `agent.ctx.tools.
       // 消费消息：assistant / user(tool_result) / result / system(init)
     }
 
-真实输出（用本仓库的 `runtime-claude` 模块直接对活 Profile 构建接入计划，不需要 Anthropic 凭据）：
+真实输出（用本仓库的 `runtime/claude` 模块直接对活 Profile 构建接入计划，不需要 Anthropic 凭据）：
 
     profile source=network etag="sha256:d165121ea19e0c...
     servers={"metric_platform":{"type":"stdio","command":"…/node","args":["…/context-engineering-platform/mcp-server/src/server.js"],"env":{"PATH":"…","HOME":"…"}}}

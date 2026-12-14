@@ -89,12 +89,12 @@ make client-verify   # TS 客户端       31 通过（含 tsc 与漂移检查）
 make runtime-test    # DSH Runtime     113 通过
 make claude-test     # Claude Runtime   41 通过
 make agentscope-test # AgentScope 宿主  71 通过
-make sdk-verify      # SDK（TypeScript） 120 条契约用例 + 65 条 IO 测试
-make sdk-py-verify   # SDK（Python）     120 条契约用例 + 102 条 pytest + 差分
+make sdk-verify      # SDK（TypeScript） 160 条契约用例 + 65 条 IO 测试
+make sdk-py-verify   # SDK（Python）     160 条契约用例 + 102 条 pytest + 差分
 make sdk-diff        # 跨语言差分        42 + 240 + 5 + 468 组输入，逐字节相同
 ```
 
-`make runtime-check`（装配断言）与 `make runtime-smoke`（真内核握手）需要本机安装 DSH 桌面应用，CI 中跳过。`make sdk-diff` 是「两个 SDK 实现等价」唯一的硬证据——两侧都跑通同一批 120 条用例不算数。
+`make runtime-check`（装配断言）与 `make runtime-smoke`（真内核握手）需要本机安装 DSH 桌面应用，CI 中跳过。`make sdk-diff` 是「两个 SDK 实现等价」唯一的硬证据——两侧都跑通同一批 160 条用例不算数。
 
 ## 技术栈
 
@@ -113,12 +113,13 @@ make sdk-diff        # 跨语言差分        42 + 240 + 5 + 468 组输入，逐
 | --- | --- |
 | [service/](service/) | Python 服务端：Spec 校验、场景解析、语义路由、上下文组装、Provider、Manifest 账本、Profile 编译器、HTTP API |
 | [client/](client/) | TypeScript 客户端，契约由 OpenAPI 生成 |
-| [sdk/](sdk/) | 契约与它的指南：`spec/` 放语言无关的 schema、120 条用例、7 条裁决与 API 文档；`README.md` 与 `ADAPTER_GUIDE.md` 是消费它们的方式 |
-| [sdk-ts/](sdk-ts/) | TypeScript 实现：纯 ESM，零运行时依赖，无构建步骤 |
-| [sdk-py/](sdk-py/) | 同一份契约的 Python 实现，只依赖 `pyyaml` |
-| [runtime/](runtime/) | DSH 宿主的 Agent Runtime：按 Profile 的 `channel` 接入工具（mcp / skill / cli / http） |
-| [runtime-claude/](runtime-claude/) | Claude Agent SDK 宿主的第二个 Runtime，消费同一份 Profile 契约 |
-| [runtime-agentscope/](runtime-agentscope/) | AgentScope 宿主的第三个 Runtime，经 Python SDK 消费同一份 Profile |
+| [sdk/](sdk/) | 契约与它的指南：`spec/` 放语言无关的 schema、160 条用例、7 条裁决与 API 文档；`README.md` 与 `ADAPTER_GUIDE.md` 是消费它们的方式 |
+| [sdk/ts/](sdk/ts/) | TypeScript 实现：纯 ESM，零运行时依赖，无构建步骤 |
+| [sdk/py/](sdk/py/) | 同一份契约的 Python 实现，只依赖 `pyyaml` |
+| [runtime/](runtime/) | 宿主适配层：把 Profile 翻译成某个 Agent 宿主能直接用的形状 |
+| [runtime/dsh/](runtime/dsh/) | DSH 宿主：用宿主的插件 API 注册稳定段、工具与回合段 |
+| [runtime/claude/](runtime/claude/) | Claude Agent SDK 宿主：把接入计划映射成 `options.mcpServers` 与工具白名单 |
+| [runtime/agentscope/](runtime/agentscope/) | AgentScope 宿主的第三个 Runtime，经 Python SDK 消费同一份 Profile |
 | [cli/](cli/) | `cepctl`：六个子命令 + 一键演示 |
 | [mcp-server/](mcp-server/) | MCP 服务端：JSON-RPC over stdio，把能力暴露成三个只读工具 |
 | [skills/](skills/) | DSH Skill：时效分析技能 |
