@@ -10,6 +10,8 @@
 本文件不使用反引号。
 """
 
+import sdk_py as sdk
+
 import runtime_agentscope as rsa
 
 SCHEMA = {
@@ -19,13 +21,21 @@ SCHEMA = {
 }
 
 
-def test_plan_tool_view_accepts_bare_and_full_name():
+def test_merge_arguments_accepts_bare_and_full_name():
+    """全名与裸名都拿到同一份默认参数：名字形态的收敛在 SDK 的视图里做。"""
     plan = {'toolArguments': {'search_kb': {'query': '{task}'}}}
-    bare = rsa.plan_tool_view(plan, 'search_kb')
-    full = rsa.plan_tool_view(plan, 'mcp__metric_platform__search_kb')
-    assert bare['argument_defaults'] == {'query': '{task}'}
-    assert full['argument_defaults'] == {'query': '{task}'}
-    assert full['name'] == 'search_kb'
+    bare, _ = rsa.merge_arguments(plan, 'search_kb', {}, task='任务')
+    full, _ = rsa.merge_arguments(plan, 'mcp__metric_platform__search_kb', {}, task='任务')
+    assert bare == {'query': '任务'}
+    assert full == {'query': '任务'}
+
+
+def test_plan_tool_view_is_not_implemented_here():
+    """视图包装收进了 SDK：本包再留一份就是两套实现，且写错只表现为默认参数没生效。"""
+    assert not hasattr(rsa, 'plan_tool_view')
+    assert sdk.tool_argument_view(
+        {'toolArguments': {'t': {'a': 1}}}, 'mcp__metric_platform__t'
+    ) == {'name': 't', 'argument_defaults': {'a': 1}}
 
 
 def test_defaults_are_applied_when_caller_omits_them():

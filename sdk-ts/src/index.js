@@ -1,5 +1,5 @@
 /**
- * 门面（index）：SDK 的公开入口，7 个核心函数加通道执行器。
+ * 门面（index）：SDK 的公开入口，7 个核心函数、3 个适配器助手加通道执行器。
  *
  * 【为什么有门面】
  * 宿主适配器只应该 import 这一个文件。核心结构的模块划分（提示词、接入计划、参数、
@@ -21,6 +21,9 @@
  *   loadSkillBodies 是 DECISIONS D1 指定的注入辅助：读正文有 IO，不进纯函数。
  *   canonicalJson 与 contentDigest 是两个宿主对齐摘要的唯一算法，必须公开，
  *     否则第三方重写一遍就会漂移。
+ *   适配器助手（isToolAllowed / toolArgumentView / extractToolResultText）是三个宿主
+ *     各自写错过一遍的宿主无关逻辑：放进 SDK 是唯一能让「接第四个宿主」不再重写第四遍
+ *     的办法。它们不进七个核心函数，因为核心函数只描述 CEP 契约本身。
  *
  * 约定：注释与错误信息使用中文（全角标点），标识符使用英文。
  * 本文件不使用反引号与模板字符串。
@@ -85,6 +88,9 @@ export {
 } from './prompt-builder.js'
 
 export { mergeToolArguments, filterArguments, stripDeclarativeKeys, DECLARATIVE_KEYS } from './arguments.js'
+// 适配器助手：每个宿主接入 CEP 时都要做的三件事（白名单闸门、参数视图、结果取文本）。
+// 公开它们不是为了方便，而是为了让适配器没有理由再各写一遍。
+export { isToolAllowed, toolArgumentView, extractToolResultText } from './adapter-helpers.js'
 export {
   buildLedgerRecord,
   writeLedgerLine,

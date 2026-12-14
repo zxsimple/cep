@@ -13,6 +13,8 @@ import pytest
 from agentscope.mcp import HttpMCPConfig, MCPClient, StdioMCPConfig
 from agentscope.permission import PermissionBehavior, PermissionMode
 
+import sdk_py as sdk
+
 import runtime_agentscope as rsa
 
 
@@ -93,12 +95,51 @@ def test_permission_context_maps_allow_and_deny(plan_json):
     assert rule.tool_name == 'mcp__metric_platform__query_metric'
 
 
-def test_split_tool_name_accepts_only_three_segments():
+def test_split_tool_name_takes_last_separator():
+    """
+    裸名规则与 SDK 闸门同一条：取最后一个双下划线之后。
+
+    为什么不再按固定三段切：撞名端点的服务名自带双下划线指纹，SDK 的 is_tool_allowed
+    会放行 mcp__a_b__cafa3589__tool_b，宿主按三段切却会判它拆不开——闸门说可调、适配器
+    说找不到接入点，正是本轮要消灭的那类分叉。
+    """
     assert rsa.split_tool_name('mcp__srv__tool') == ('srv', 'tool')
+    assert rsa.split_tool_name('mcp__a_b__cafa3589__tool_b') == ('a_b__cafa3589', 'tool_b')
+    # 首尾空白与 SDK 闸门同一口径：闸门裁过空白后放行，宿主不能因此拆不开。
+    assert rsa.split_tool_name('  mcp__srv__tool  ') == ('srv', 'tool')
+    # 拆不开的形态仍然拒绝：猜一个 server 会让调用落到另一个 Provider 上。
     assert rsa.split_tool_name('mcp__srv__') == (None, None)
     assert rsa.split_tool_name('Bash') == (None, None)
-    assert rsa.split_tool_name('mcp__a__b__c') == (None, None)
+    assert rsa.split_tool_name('mcp__srv') == (None, None)
     assert rsa.split_tool_name(None) == (None, None)
+
+
+def test_split_tool_name_agrees_with_sdk_bare_name():
+    """
+    宿主拆名与 SDK 裸名必须同一结论，逐条对着白名单核一遍。
+
+    这是「两处规则」唯一的护栏：SDK 的闸门决定能不能调，宿主的拆名决定能不能找到客户端。
+    两处规则一旦分叉，表现就是闸门放行、直调却报「接入点没有连接」——比直接拒绝更难查，
+    因为它比对的是两段不同步的代码。撞名端点（服务名自带双下划线指纹）正是分叉最先暴露的
+    输入，因此两条都放进来。
+    """
+    plan = {
+        'allowedTools': [
+            'mcp__metric_platform__query_metric',
+            'mcp__a_b__cafa3589__tool_b',
+        ],
+        'deniedTools': [],
+    }
+    for full_name in plan['allowedTools']:
+        server, bare = rsa.split_tool_name(full_name)
+        verdict = sdk.is_tool_allowed(plan, full_name)
+        assert verdict['allowed'] is True, full_name + ' 应被闸门放行'
+        assert server is not None, full_name + ' 应能定位到接入点'
+        assert bare == verdict['bareName'], full_name + ' 的裸名两处结论不一致'
+    # 裸名调用：闸门放行，但宿主拆不出 server——直调时必须自己知道去哪个接入点，
+    # 这是本宿主的事实，不能靠 split_tool_name 猜一个（猜错会把请求发给另一个 Provider）。
+    assert sdk.is_tool_allowed(plan, 'tool_b')['allowed'] is True
+    assert rsa.split_tool_name('tool_b') == (None, None)
 
 
 def test_allowed_tools_grouped_by_server(plan_json):
@@ -113,3 +154,22 @@ def test_whitelist_gate_denies_unlisted_tool(plan_json):
         rsa.assert_tool_allowed(plan_json, 'mcp__metric_platform__drop_table')
     assert caught.value.allow_continue is False
     assert caught.value.code == 'tool_not_allowed'
+
+
+def test_whitelist_gate_accepts_bare_name(plan_json):
+    """裸名也放行：AgentScope 的 get_tool 要裸名，闸门不能只认全名。"""
+    assert rsa.assert_tool_allowed(plan_json, 'query_metric') is True
+
+
+def test_whitelist_gate_reason_is_the_sdk_text_verbatim(plan_json):
+    """
+    拒绝原因逐字来自 SDK，宿主不许自己再拼一遍。
+
+    两个宿主对同一件事报两种说法时，接第四个宿主的人不知道该信哪个；文案本身就是契约。
+    """
+    name = 'mcp__metric_platform__drop_table'
+    expected = sdk.is_tool_allowed(plan_json, name)['reason']
+    with pytest.raises(rsa.ToolNotAllowedError) as caught:
+        rsa.assert_tool_allowed(plan_json, name)
+    assert str(caught.value) == expected
+    assert 'Profile' in str(caught.value)

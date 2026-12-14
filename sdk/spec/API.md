@@ -22,7 +22,7 @@
 
 两侧实现都跑同一批 cases/*.json，输出逐字段一致才算通过；任一侧改了逻辑不改契约，用例就会红。
 
-**本目录不含可执行代码**，因此不影响 make validate（14）、make test（268）、make runtime-test（113）、make claude-test（38）这 419 条既有用例。
+**本目录不含可执行代码**，因此不影响 make validate（14）、make test（268）、make runtime-test（113）、make claude-test（40）这 421 条既有用例。
 
 ## 1. 共同约定
 
@@ -203,7 +203,7 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 
 已加实测反证：临时注入一条 `expect: {}` 的用例，harness 报「空 expect 在子集比对下永远通过」并以退出码 2 退出；移除后回到 91 条全过、退出码 0。
 
-## 3. 七个核心函数
+## 3. 七个核心函数与三个适配器助手
 
 签名用伪代码描述，不绑定语言。所有 options 都是可选对象，缺省语义逐项写明。
 
@@ -528,6 +528,78 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 
 **为什么需要它**：这是本轮改造唯一可张贴的证据。没有它，「零回源」就只是一句设计意图；有了它，任何一次回归都会在 CI 里变成一条红色断言。
 
+### 3.8 适配器助手（三个）
+
+不是核心函数：它们不改变 CEP 契约，只规定「宿主消费接入计划时必须怎么取数」。放进 SDK 的唯一理由是三个适配器各写了一遍、各踩过一次同样的坑；留在适配器里，接第四个宿主就要再写第四遍。
+
+#### 3.8.1 isToolAllowed
+
+    isToolAllowed(plan, toolName) -> { allowed, reason, bareName }
+
+**用途**：白名单闸门。判定依据是 `MountPlan.allowedTools`（不是宿主自己的工具清单），且默认拒绝。
+
+**输入**：
+
+| 字段 | 说明 |
+| --- | --- |
+| plan | 接入计划；读 allowedTools 与 deniedTools。null 或非对象按空计划处理，不抛错。 |
+| toolName | 宿主给出或被调用的工具名。全名 `mcp__<server>__<tool>` 与裸名 `<tool>` 都接受。 |
+
+**判定顺序**（顺序即优先级）：
+
+1. 空名（含全空白、非字符串）：`allowed=false`，reason 指向「宿主接线没给名字」；
+2. `deniedTools`：条目的全名、裸名任一与入参同义即拒绝（**显式拒绝优先于白名单**）；
+3. `allowedTools`：入参是可解析全名时要求**精确相等**（防止 `mcp__b__query` 借裸名蹭到 `mcp__a__query` 的放行）；入参是裸名时按条目裸名同义匹配（裸名没有 server 信息，只能这样配对）；
+4. 都不在：默认拒绝。
+
+**裸名推导**：取**最后一个** `__` 之后的部分。服务名可能自带 `__` 指纹（端点撞名时形如 `a_b__cafa3589`），按固定三段切分会把 `mcp__a_b__cafa3589__tool_b` 判成拆不开，而它正是「不同端点必须区分」的产物。
+
+**输出**：`reason` 在放行时为空串；拒绝时必须是可操作文案——写清下一步该找谁、改什么。三串 reason 原文（逐字契约，全角标点；下面的 `A`、`B`、`C` 只是分支标签，不属于文案）：
+
+    A 不在白名单：
+    工具 <名称> 不在本场景的 Profile 工具清单里（MountPlan.allowedTools 白名单）：默认拒绝，不得调用。若这是必需的取数能力，应由 CEP 在 Profile 的 tools 里声明并重新下发，而不是由运行时临时放行。
+
+    B deniedTools 命中：
+    工具 <名称> 在 deniedTools 显式拒绝清单里：显式拒绝优先于白名单，不得调用。若确实需要，应由 CEP 在 Profile 的 deniedTools 里去掉它并重新下发，而不是由运行时临时放行。
+
+    C 空名：
+    工具名为空：无法判定是否在白名单内，按默认拒绝处理。这是宿主接线的问题（回调没有给出工具名），不是 Profile 的问题：先修宿主侧的取值来源，再谈放行。
+
+**为什么 reason 必须可操作**：只说「不允许」的报错会让宿主侧的人去改适配器，而正确的处置是让 CEP 在 Profile 里声明这项能力。责任方写错的报错比没有报错更贵。
+
+#### 3.8.2 toolArgumentView
+
+    toolArgumentView(plan, toolName) -> { name, argument_defaults }
+
+**用途**：把 `MountPlan.toolArguments`（已合并、按工具名索引的默认参数表）包成 `mergeToolArguments` 要的形状。
+
+**规则**：
+
+- `toolArguments` 以 Profile 原名（裸名）为键；入参的**全名与裸名都接受**，先查原名再查裸名；
+- 工具不在表里返回 `{name: 裸名, argument_defaults: {}}`，**不抛错**——默认参数是可选的缺省，不是前提；
+- `{task}` 字面量原样保留：替换发生在调用期（`mergeToolArguments`），计划与视图都只搬字面量；
+- 返回默认参数的**拷贝**：调用方改写合并结果不得污染接入计划。
+
+**为什么需要它**：三个适配器各写过一遍这个包装，写错的表现是「默认参数没生效」，而服务端只会回「参数不合法」，看不出根因。
+
+#### 3.8.3 extractToolResultText
+
+    extractToolResultText(value) -> string
+
+**用途**：从宿主返回里取出真正的文本。必须同时认这几种实测形态：
+
+| 形态 | 例子 | 结果 |
+| --- | --- | --- |
+| 字符串 | `"取数结果：..."` | 原样返回（不裁剪空白） |
+| 块数组 | `[{type:'text', text:'A'}, {type:'image',...}, {type:'text', text:'B'}]` | 只取 type 为 text 的块，按顺序以换行拼接 → `"A\nB"` |
+| 嵌套对象 | `{content:[...]}`、`{output:[...]}`、`{text:'...'}` | 依次读 text、content、output |
+| 空值 | `null`、`undefined`、`[]`、`{}` | 空串 |
+| 标量 | `0`、`false` | `"0"`、`"false"` |
+
+**为什么不能 JSON.stringify 整个对象**：那样得到的是转义后的块结构（引号、type 字段），不是证据文本；模型引用它等于把「块结构」当成来源正文，账本与审计都对不上。
+
+**为什么取不到时返回空串而不是抛错**：调用方要能区分「没内容」与「报错」——前者是事实（工具确实没返回），后者是故障。合成异常后，摘要与账本只能写成「不知道」。
+
 ## 4. 用例目录与覆盖矩阵
 
     sdk/spec/
@@ -541,10 +613,13 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
         argument-filter.json       10 条
         strip-declarative.json      3 条
         allowlist.json              7 条
-        ledger-record.json          9 条
+        ledger-record.json         12 条
         profile-validation.json     5 条
+        shared-helpers.json        26 条
 
-合计 9 组、91 条用例。
+合计 10 组、120 条用例。
+
+统计口径：以 `make sdk-cases`（TS 侧 harness）与 `make sdk-py-cases`（Python 侧 harness）实际输出的「总计：通过 N」为准；两侧必须读到同一批文件、得到同一个 N。用例数只增不减：新增能力先加用例，再改实现。
 
 ### 4.1 边界覆盖（每一条都是踩过的坑）
 
@@ -575,7 +650,16 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 | 无工具时 systemPrompt 仍要有明确说明 | prompt-assembly / no-tools-still-explicit、no-stable-sections-no-tools |
 | 口径常量与 require_source_uri 出现在 prompt | prompt-assembly / tool-list-and-constraints |
 | 多口径清单只在多于一条时展开 | prompt-assembly / multi-measure-list、single-measure-not-listed |
-| 账本字段与摘要计算 | ledger-record / 全部 9 条（含 hash 排除 ts、非 success 必须带 error、缺 budget 拒绝） |
+| 账本字段与摘要计算 | ledger-record / 全部 12 条（含 hash 排除 ts、非 success 必须带 error、缺 budget 拒绝） |
+| 白名单闸门同时认全名与裸名 | shared-helpers / full-name-allowed、bare-name-allowed |
+| 全名要求精确命中，不得借裸名蹭别的 server | shared-helpers / full-name-on-other-server-denied |
+| 显式拒绝优先于白名单，且全名与裸名同义匹配 | shared-helpers / denied-tools-win-over-allowed、denied-full-name-matches-bare-call |
+| 不在白名单时默认拒绝，责任方指向 CEP 改 Profile | shared-helpers / not-listed-denied-with-actionable-reason、empty-plan-denied、null-plan-denied |
+| 服务名自带 __ 指纹时裸名取最后一段 | shared-helpers / collided-server-name-bare-is-last-segment |
+| 默认参数视图全名/裸名一致、缺表不抛错、保留 {task} | shared-helpers / argument-view-full-name、argument-view-bare-name、argument-view-missing-tool、argument-view-empty-plan、argument-view-null-plan、argument-view-keeps-task-placeholder |
+| 工具结果只取 text 块，不得序列化块结构 | shared-helpers / text-single-block、text-multi-block-joined、text-mixed-non-text-blocks、text-non-text-only-blocks |
+| 嵌套 content / output 与 DSH 的 {text} 都能取到 | shared-helpers / text-nested-content-blocks、text-nested-output-blocks、text-dsh-text-field |
+| 无内容时返回空串，与报错区分 | shared-helpers / text-null、text-empty-array |
 
 ### 4.2 用例不覆盖什么
 
@@ -596,12 +680,13 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 4. 把 plan.mcpServers 翻译成宿主的 MCP 配置（DSH 的 ctx.tools.register / Claude 的 options.mcpServers / AgentScope 的 Toolkit）；
 5. 把 plan.skills 的正文注入稳定段（读盘、去 frontmatter 是适配器的事）；
 6. 把 plan.cliTools 交给命令行执行器（不支持的宿主按 warnings 播报）；
-7. 用 plan.allowedTools 与 plan.deniedTools 生成权限选项（默认拒绝）；
-8. 每次工具调用前用 mergeToolArguments 合并默认参数，用 filterArguments 按 inputSchema 过滤；
-9. 每轮结束用 buildLedgerRecord 落账，定期批量回传；
-10. 自检时调用 checkDecoupled 并张贴证据。
+7. 用 plan.allowedTools 与 plan.deniedTools 生成权限选项（默认拒绝），判定交给 isToolAllowed；
+8. 每次工具调用前用 toolArgumentView 取默认参数视图、用 mergeToolArguments 合并、用 filterArguments 按 inputSchema 过滤；
+9. 工具结果一律用 extractToolResultText 取文本（不要自己遍历 content 数组）；
+10. 每轮结束用 buildLedgerRecord 落账，定期批量回传；
+11. 自检时调用 checkDecoupled 并张贴证据。
 
-超过 200 行说明核心缺能力：应该往 SDK 里加，不是往适配器里堆。
+超过 200 行说明核心缺能力：应该往 SDK 里加，不是往适配器里堆。三个适配器实测的超标部分正是最后收进 SDK 的三件事（白名单、参数视图、结果取文本）。
 
 ## 6. 版本与兼容
 

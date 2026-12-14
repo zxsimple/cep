@@ -239,8 +239,8 @@ claude-verify: ## Claude Runtime 完整校验（安装 + 测试 + 演示，演�
 # SDK 是宿主无关的消费层，两个 Runtime 的改造依赖它先绿。
 # 契约用例是双语言实现等价的唯一判据，因此单列一个目标，失败时一眼看出是契约漂移。
 SDK := $(CURDIR)/sdk-ts
-SDK_MIN_CASES ?= 91
-SDK_MIN_TESTS ?= 46
+SDK_MIN_CASES ?= 120
+SDK_MIN_TESTS ?= 65
 
 sdk-cases: ## 跑 SDK 契约用例（语言无关，含用例数守卫）
 	@cd "$(SDK)" && out=$$($(NODE) scripts/run-cases.mjs 2>&1); code=$$?; \
@@ -286,7 +286,7 @@ sdk-py-cases: ## 跑 Python 侧契约用例（与 TS 同一批，含用例数守
 	echo "Python 契约用例通过：$$count 条（下限 $(SDK_MIN_CASES)）"
 
 sdk-py-test: ## 跑 Python 侧 IO 测试（pytest）
-	@cd "$(SDKPY)" && $(PY) -m pytest tests -q
+	@cd "$(SDKPY)" && $(PY) -m pytest tests
 
 sdk-diff: ## 差分测试：TS 与 Python 两侧的规范化 JSON 必须逐字节相同
 	@cd "$(SDKPY)" && $(PY) scripts/diff_against_ts.py
@@ -303,7 +303,7 @@ sdk-py-verify: ## Python 侧完整校验（契约用例 + IO 测试 + 差分）
 
 # ---- 第三个宿主：AgentScope ----------------------------------------------
 agentscope-test: ## 跑 AgentScope 适配器测试（pytest，需要能 import agentscope）
-	@cd "$(CURDIR)/runtime-agentscope" && $(AS_PYTHON) -m pytest -q
+	@cd "$(CURDIR)/runtime-agentscope" && $(AS_PYTHON) -m pytest
 
 agentscope-demo: ## 跑 AgentScope 端到端演示（不需要 LLM 凭据）
 	@cd "$(CURDIR)/runtime-agentscope" && $(AS_PYTHON) scripts/demo.py

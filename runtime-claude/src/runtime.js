@@ -23,7 +23,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 
 import { buildManifestRecord, createManifestLedger } from './manifest-ledger.js'
 import { buildMountPlan, buildPermissionOptions, findMissingAssets } from './mcp-mount.js'
-import { checkDecoupled as sdkCheckDecoupled } from './sdk.js'
+import { checkDecoupled as sdkCheckDecoupled, extractToolResultText } from './sdk.js'
 import { composeSystemPrompt } from './system-prompt.js'
 
 /** 运行时标识，写进账本的 decisions.runtime。 */
@@ -132,30 +132,9 @@ export function classifyTurnFailure(input) {
   }
 }
 
-/**
- * 从 tool_result 的 content 里取出纯文本。
- *
- * content 有四种真实形态：字符串、内容块数组、嵌套 content 的对象、空值。只处理其中
- * 一种会把另外几种显示成空，而「显示成空」在演示里等于「这个工具没工作」。
- */
-function extractToolResultText(content) {
-  if (content === null || content === undefined) return ''
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    const parts = []
-    for (const item of content) {
-      const text = extractToolResultText(item)
-      if (text !== '') parts.push(text)
-    }
-    return parts.join('\n')
-  }
-  if (typeof content === 'object') {
-    if (typeof content.text === 'string') return content.text
-    if (content.content !== undefined) return extractToolResultText(content.content)
-    return ''
-  }
-  return String(content)
-}
+// 取文本由 SDK 负责，见 extractToolResultText：DSH 的返回值、Claude 的 content 块数组、
+// AgentScope 的 ToolChunk.content 块数组都由同一个函数处理。块数组当字符串取会得到长度 0，
+// 这个坑三个宿主各踩过一次，因此实现只留 SDK 一处。
 
 /** 把工具入参压成单行 JSON：口径版本就是「模型有没有正确传参」的直接证据，不截断。 */
 function inlineJson(input) {
@@ -222,7 +201,7 @@ export function summarizeMessage(message) {
     for (const block of content) {
       if (block === null || typeof block !== 'object') continue
       if (block.type !== 'tool_result') continue
-      // content 可能是数组：只按字符串取长度会让数组形态恒为 0，看起来像工具没返回东西。
+      // 取文本由 SDK 负责，见 extractToolResultText（块数组按 type 为 text 的块拼接）。
       const extracted = extractToolResultText(block.content)
       parts.push('工具结果' + (block.is_error === true ? '（失败）' : '') + '，长度=' + String(extracted.length))
       if (extracted !== '') bodies.push(extracted)

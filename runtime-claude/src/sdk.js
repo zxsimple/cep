@@ -30,10 +30,12 @@ export {
   checkDecoupled,
   contentDigest,
   endpointSignature,
+  extractToolResultText,
   fetchProfile,
   filterArguments,
   isCepApiError,
   isCepUnavailableError,
+  isToolAllowed,
   loadSkillBodies,
   mergeToolArguments,
   normalizeMcpServer,
@@ -44,6 +46,7 @@ export {
   sanitizeServerName,
   shouldFailClosed,
   stripDeclarativeKeys,
+  toolArgumentView,
   validateProfile,
   writeLedgerLine
 } from '../../sdk-ts/src/index.js'

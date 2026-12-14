@@ -8,7 +8,7 @@
 8 行接线就能把 `MountPlan.allowedTools` 直接用成自己的白名单，一个字符都不用翻译。
 
 - 语言 / 依赖：Python 3.12 + `agentscope==2.0.13` + 同仓 `sdk-py`
-- 代码量：**核心 1120 行（非注释 592 行）**，测试 1051 行，演示 227 行
+- 代码量：**核心 1077 行（非注释 557 行）**，测试 1202 行，演示 228 行
 - Profile 结构字段名出现次数：**0**
 - 直接用到的 Profile 字段：**1 处**（账本要每个工具的 constraints 与 authz，中间表示没带）
 
@@ -46,7 +46,7 @@ export PYTHONPATH=<repo>/sdk-py:<repo>/runtime-agentscope
 # 1) 演示（真连 MCP、真调工具、真拿证据；不接 LLM）
 /tmp/as-venv/bin/python runtime-agentscope/scripts/demo.py
 
-# 2) 测试（66 条；其中 6 条真起 Node 子进程，缺 node 或缺 CEP 时跳过并说明原因）
+# 2) 测试（71 条；其中 6 条真起 Node 子进程，缺 node 或缺 CEP 时跳过并说明原因）
 cd runtime-agentscope && /tmp/as-venv/bin/python -m pytest
 ```
 
@@ -94,18 +94,18 @@ list_tools：["mcp__metric_platform__query_metric", "mcp__metric_platform__query
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
-| `runtime_agentscope/__init__.py` | 84 | 门面：本包对外的唯一入口，也标出向 sdk-py 与 AgentScope 各要了什么 |
+| `runtime_agentscope/__init__.py` | 82 | 门面：本包对外的唯一入口，也标出向 sdk-py 与 AgentScope 各要了什么 |
 | `runtime_agentscope/paths.py` | 78 | 从自身位置推导代码根、隔离 home、node 可执行文件 |
 | `runtime_agentscope/mount.py` | 123 | 取 Profile → 编译接入计划 → 读 Skill 正文 → 拼 systemPrompt |
-| `runtime_agentscope/mcp_mount.py` | 215 | mcpServers → `StdioMCPConfig` / `HttpMCPConfig`；白名单 → `enable_tools` 与权限规则；工具名拆分与闸门 |
-| `runtime_agentscope/arguments.py` | 142 | 默认参数合并、按 schema 过滤、必填项下放、`on_tool_call` 中间件 |
-| `runtime_agentscope/results.py` | 110 | 从块列表取文本、提取 `source_uri` 证据 |
+| `runtime_agentscope/mcp_mount.py` | 234 | mcpServers → `StdioMCPConfig` / `HttpMCPConfig`；白名单 → `enable_tools` 与权限规则；工具名拆分；闸门改调 SDK 判定 |
+| `runtime_agentscope/arguments.py` | 116 | 默认参数合并（视图由 SDK 提供）、按 schema 过滤、必填项下放、`on_tool_call` 中间件 |
+| `runtime_agentscope/results.py` | 76 | 遍历消息里的 `tool_result` 块、提取 `source_uri` 证据；取文本由 SDK 提供 |
 | `runtime_agentscope/ledger.py` | 110 | 账本记录（含唯一一处 Profile 读取）与落盘 |
 | `runtime_agentscope/runtime.py` | 221 | 编排：mount / agent / invoke / record / selfcheck / close |
 | `runtime_agentscope/errors.py` | 37 | 两个宿主侧错误类型（带 `code` 与 `allow_continue`） |
 | `runtime_agentscope/scripted_model.py` | 85 | **测试替身**：不是 LLM 的 `ChatModelBase` 实现，驱动完整一轮对话 |
 | `scripts/demo.py` | 228 | 11 步演示，每步都是断言 |
-| `tests/*.py` | 1051 | 66 条 pytest |
+| `tests/*.py` | 1202 | 71 条 pytest |
 
 ## 四、适配器到底多少行，和另两个宿主比如何
 
@@ -115,26 +115,32 @@ list_tools：["mcp__metric_platform__query_metric", "mcp__metric_platform__query
 | --- | --- | --- | --- |
 | `runtime/`（DSH） | 3433 | 2221 | 含场景解析、CEP 客户端、能力层等宿主内建件 |
 | `runtime-claude/` | 1526 | 1006 | 含 219 行本地 Profile 客户端（SDK 已取代它） |
-| **`runtime-agentscope/`** | **1120** | **592** | 不含测试替身（85 行）；测试 1051 行单列 |
+| **`runtime-agentscope/`** | **1077** | **557** | 不含测试替身（85 行）；测试 1202 行单列 |
 
-**结论**：第三个宿主比第二个少 27% 全量行、少 41% 代码行，而它做的事情更多（权限规则映射、
-入参改写、结果形态提取、证据提取）。这就是「中间表示 + 两份实现」的收益第一次可测量：
+**结论**：第三个宿主比第二个少 29% 全量行、少 45% 代码行，而它做的事情更多（权限规则映射、
+入参改写、消息结构遍历、证据提取）。这就是「中间表示 + 两份实现」的收益第一次可测量：
 第三个宿主不用再理解 Profile 的形状。
 
-但它**没有**落在 `sdk/spec/API.md` §5 的「100~200 行」目标里，超了 3 倍。多出来的部分有明确
-归属，不是适配器写法松散：
+但它**没有**落在 `sdk/spec/API.md` §5 的「100~200 行」目标里，仍然超了 2.7 倍。多出来的
+部分有明确归属，不是适配器写法松散：
 
 | 多出来的能力 | 行数 | 为什么另外两个宿主没有 |
 | --- | --- | --- |
-| 白名单 → 权限规则 + `enable_tools` + 闸门 | ~45 | Claude SDK 的 `allowedTools` / `canUseTool` 现成；AgentScope 要自己建 `PermissionContext` 与规则 |
-| 结果形态与证据提取 | ~50 | Claude 的 `tool_result` 直接给文本；AgentScope 给的是块列表（content 是列表，取错就是 0 长度） |
+| 白名单 → 权限规则 + `enable_tools` + 闸门 | ~50 | Claude SDK 的 `allowedTools` / `canUseTool` 现成；AgentScope 要自己建 `PermissionContext` 与规则（判定本身已由 SDK 的 `isToolAllowed` 承担） |
+| 消息结构遍历与证据提取 | ~35 | Claude 的 `tool_result` 直接给文本；AgentScope 的块列表要先按 `type` 遍历、再取 `output`（取文本已由 SDK 的 `extractToolResultText` 承担，本包只剩消息结构与 `source_uri`） |
 | 必填项下放 + `on_tool_call` 中间件 | ~40 | AgentScope 在调用**前**按 schema 校验，校验失败连中间件都进不去（实测），必须先把「已由场景固定」的必填项从 schema 摘掉 |
 | Agent / AgentState / 模型装配 | ~30 | AgentScope 没有「只接工具」的运行时形态，必须自己造 agent |
-| 中文注释与错误信息 | 528 | 三个宿主同一标准，占比 47%（Claude 34%、DSH 35%） |
+| 中文注释与错误信息 | 520 | 三个宿主同一标准，占比 48%（Claude 34%、DSH 35%） |
 
-其中「结果形态」和「入参改写」这两块是**宿主无关的策略**，只有挂载点是宿主相关的。
-若把这两块下沉到 SDK（`extract_result_text` 与 `apply_call_arguments`），本适配器可降到
-350~400 行区间——这是本轮唯一值得写进下一轮计划的量化建议。
+**本轮已经把三块宿主无关的逻辑下沉到 SDK**：白名单闸门的判定（`isToolAllowed`）、默认参数
+视图（`toolArgumentView`）、工具结果取文本（`extractToolResultText`）。落点是 sdk-py 的
+`adapter_helpers.py` 与 sdk-ts 的 `adapter-helpers.js`，两侧同一批契约用例（`shared-helpers.json`）
+加同一批差分语料。
+
+行的变化很有限：全量 1120 → 1077（-43），非注释 592 → 557（-35）。这是本轮最重要的量化结论：
+**重复写三遍的不是「行数大头」，而是「踩坑大头」**。省下的 35 行代码换来的是「第四个宿主不用
+再写第四遍、也不会再踩一次 content 数组」；真正占行数的是 AgentScope 自己的装配与配置翻译，
+那部分不是策略重复，砍掉就不是「下沉」而是「删功能」了。
 
 ## 五、Profile 字段名自查
 
@@ -164,7 +170,7 @@ grep -oE '\b(stable_sections|channel_config|spec_hash|profile_name|intent_rules|
 | 白名单落点 | 四层（tools 置空 / deniedTools / allowedTools / canUseTool） | 四层（同上，宿主形态不同） | 三层（`enable_tools` / `PermissionContext.allow_rules` / 显式闸门） |
 | 默认拒绝 | 是 | 是 | 是：`PermissionMode.DONT_ASK` + 只给白名单放行 |
 | 入参改写点 | `selectArguments` | `canUseTool`（拿到的入参是副本，改不动调用） | `ToolMiddlewareBase.on_tool_call`（可以改，但**校验发生在它之前**） |
-| 结果形态 | 普通对象 | `tool_result` | `ToolChunk.content` 块列表；`tool_result.output` 块列表（嵌套更深一层） |
+| 结果形态 | 普通对象 | `tool_result` | `ToolChunk.content` 块列表；`tool_result.output` 块列表（嵌套更深一层）；取文本由 SDK 统一 |
 | 成败判据 | 返回体 | 返回体 | **不能看 `state`**：最终 chunk 的 `state` 仍是 `running`，块里才是 `success` |
 | Skill 正文 | 注入稳定段 | 注入整段 | 注入整段（AgentScope 另有原生 skill 机制，未采用：用了第三个宿主行为就与另两个不同） |
 | LLM | 内核自带 | SDK 内置 | **必须由调用方注入**，无凭据即无对话 |
@@ -174,7 +180,7 @@ grep -oE '\b(stable_sections|channel_config|spec_hash|profile_name|intent_rules|
 1. 工具命名约定逐字相同，`allowedTools` 直接就是 AgentScope 的白名单（8 行接线）；
 2. 接入点聚合、服务名清洗、路径锚定、环境最小集全部在 SDK 里完成，适配器只搬运字段；
 3. 系统提示词一行不改，`plan.systemPrompt` 原样交给 `Agent.system_prompt`；
-4. 判据同源：94 条契约用例里的 `specHash`、`allowedTools`、`toolArguments`、`systemPrompt` 在
+4. 判据同源：120 条契约用例里的 `specHash`、`allowedTools`、`toolArguments`、`systemPrompt` 在
    三个宿主里都来自同一份 `build_mount_plan`。
 
 ## 七、中间表示没有覆盖的地方（本轮最重要的产出）
@@ -186,7 +192,7 @@ grep -oE '\b(stable_sections|channel_config|spec_hash|profile_name|intent_rules|
    说明这是**共性缺口**而不是本宿主偷懒。
    建议：`MountPlan` 增 `toolBindings: {toolName: {constraints, authz}}`，删除适配器里那 1 处读取。
 
-2. **入参改写没有共同落点，宿主差异会变成行为差异。**
+2. **入参改写没有共同落点，宿主差异会变成行为差异。**（默认参数视图已由 SDK 承担）
    DSH 在 `selectArguments`、Claude 在 `canUseTool`、AgentScope 在 `on_tool_call`，三者时机
    不同。AgentScope 尤其严格：Agent 在调用前按 `inputSchema` 校验，缺必填项时直接产出
    `state=error` 的 `tool_result`，中间件根本不执行。本包因此多了一步「把已由场景固定的
@@ -195,10 +201,12 @@ grep -oE '\b(stable_sections|channel_config|spec_hash|profile_name|intent_rules|
    建议：SDK 提供 `effectiveInputSchema(schema, defaults)` 并写进契约用例，让三个宿主用同一
    个判据；同时把 `on_tool_call` 式的入参改写抽成 `applyCallArguments(tool, args, plan, task)`。
 
-3. **结果形态与证据提取是每个宿主重写一遍的重复劳动。**
-   `results.py` 的 110 行做的全是「从宿主的结果对象里取文本」，与业务无关；Claude 侧也有一份
-   等价实现（踩过同一个 0 长度坑）。建议下沉为 `extractToolText(result, hostShape)`，
-   证据地址的提取规则（`scheme://` 最小判据）也应由 SDK 统一。
+3. **结果形态取文本（本轮已修）与证据地址提取（尚未）。**
+   取文本已下沉为 SDK 的 `extractToolResultText`：三种宿主形态（DSH 的 `{text}`、Claude 的
+   `content` 块数组、AgentScope 的 `ToolChunk.content` 与 `tool_result.output`）由同一份实现
+   处理，`results.py` 从 110 行降到 76 行，只剩消息结构遍历与证据提取。仍未统一的只剩证据地址
+   的提取规则（`scheme://` 最小判据），目前 Claude 侧还有一份等价实现——建议下一轮下沉为
+   `extractSourceUris`。
 
 4. **`MountPlan` 没有「Provider 合并痕迹」，账本的 `merged_providers` 只能如实落空。**
    `runtime-claude` 的账本里有 `mergedProviders`，SDK 的接入计划按接入端点聚合，不再保留
@@ -224,13 +232,16 @@ grep -oE '\b(stable_sections|channel_config|spec_hash|profile_name|intent_rules|
    2.0.13 里不存在，导出只有 `MCPClient` / `StdioMCPConfig` / `HttpMCPConfig`。
 2. **`Toolkit.add_tool` 与 `Toolkit.get_tool` 都是协程**。同步调用不报错，只产生
    「coroutine was never awaited」告警，结果是工具一个都没注册上。
-3. **`list_tools` 给全名，`get_tool` 要裸名**：`mcp__server__tool` 与 `tool` 的不对称，
-   必须在适配器里做一次转换。
+3. **`list_tools` 给全名，`get_tool` 要裸名**：`mcp__server__tool` 与 `tool` 的不对称。
+   裸名怎么从全名推出来（取最后一个双下划线之后，兼容撞名端点的四段名）已收进 SDK 的
+   `isToolAllowed`，本包只调它、不再自己维护一套切分规则。
 4. **`ToolChunk.content` 是块列表**：当字符串取得到 0 长度。取文本要遍历、只取 `type` 为
-   `text` 的项；`tool_result` 块的文本又嵌在 `output` 里。
+   `text` 的项；`tool_result` 块的文本又嵌在 `output` 里。这块已收进 SDK 的
+   `extractToolResultText`——三个宿主各踩过一次，说明它不是宿主知识。
 5. **`state` 不可信**：最终 chunk 的 `state` 仍是 `running`；块里的 `state` 才是 `success`。
 6. **`enable_tools` 只影响 `list_tools`，拦不住 `get_tool`**：被过滤的名字仍能从完整缓存里解析。
-   它不是安全边界，本包因此额外保留一道 `assert_tool_allowed`。
+   它不是安全边界，本包因此额外保留一道 `assert_tool_allowed`；判定本身调 SDK 的
+   `isToolAllowed`，拒绝原因逐字透传——文案也是契约，宿主再拼一遍就会出现两种说法。
 7. **Agent 校验在调用之前**：缺必填项直接产出 error 结果，中间件没有执行机会（见第七节第 2 条）。
 8. **自建模型必须挂 `formatter`**：Agent 会读 `model.formatter.supported_input_media_types`，
    没有就 `AttributeError`。

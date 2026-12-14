@@ -7,12 +7,15 @@
 而数字渲染、键排序、转义这些跨语言差异恰恰出现在用例没写到的输入上。唯一能证明
 「两个实现等价」的办法是拿大批输入同时喂给两侧，比对摘要是否逐字节相同。
 
-【三段语料】
+【四段语料】
   A 边界语料：API.md 1.2.1 列出的全部边界值（1e-7、1e-6、100.0、-0.0、1e21、
     2 的 53 次方加一），加上中文、emoji、U+FFFD、嵌套结构、空对象、空数组、null。
   B 随机语料：默认 240 组嵌套 JSON，覆盖字符串、数字、布尔、null、深层对象与数组。
   C 真实 Profile：从 CEP 拉一份线上 Profile，按若干组 options 各算一次接入计划，
     比对规范化 JSON 的摘要与全文。
+  D 适配器助手语料：三个宿主共用的白名单闸门、默认参数视图、工具结果取文本。
+    这三件事只消费接入计划与服务端形状，两侧必须逐字段一致；文案（拒绝原因）也是
+    契约的一部分，因此连字符串一起逐字节比。
 
 【怎么比对】
 两侧都从同一个文件读输入：Python 用 json.load，Node 用 JSON.parse。这样比对的
@@ -48,6 +51,7 @@ REPO_ROOT = os.path.dirname(PACKAGE_ROOT)
 if PACKAGE_ROOT not in sys.path:
     sys.path.insert(0, PACKAGE_ROOT)
 
+from sdk_py.adapter_helpers import extract_tool_result_text, is_tool_allowed, tool_argument_view  # noqa: E402
 from sdk_py.canonical import canonical_json, sha256_hex  # noqa: E402
 from sdk_py.mount_planner import build_mount_plan  # noqa: E402
 
@@ -157,6 +161,104 @@ SPECIAL_KEYS = [
     'mcp__x__y',
     'k' * 3,
 ]
+
+# 适配器助手语料的接入计划：空计划、null、非法字段、撞名服务名、默认参数表。
+HELPER_PLANS = [
+    None,
+    {},
+    {'allowedTools': [], 'deniedTools': []},
+    {
+        'allowedTools': [
+            'mcp__metric_platform__query_metric',
+            'mcp__metric_platform__search_kb',
+            'mcp__a_b__cafa3589__tool_b',
+            '',
+            '  ',
+            7,
+        ],
+        'deniedTools': ['Read', 'mcp__metric_platform__drop_table', ' drop_table '],
+    },
+    {
+        'allowedTools': ['mcp__metric_platform__query_metric'],
+        'deniedTools': ['query_metric'],
+    },
+    {'allowedTools': '不是数组', 'deniedTools': {'t': True}},
+    {
+        'toolArguments': {
+            'query_ontology': {'domain': 'logistics/sc'},
+            'search_kb': {'query': '{task}', 'max_results': 5},
+            'empty_tool': {},
+        }
+    },
+    {'toolArguments': {'mcp__a__t': {'only_full': 1}, 't': {'only_bare': 2}}},
+    {'toolArguments': {'mcp__a__t': {}, 't': {'domain': 'd'}, 'x': '不是对象'}},
+]
+
+# 适配器助手语料的工具名：全名、裸名、错 server、撞名、空白、非字符串。
+HELPER_TOOL_NAMES = [
+    'mcp__metric_platform__query_metric',
+    'query_metric',
+    'mcp__metric_platform__search_kb',
+    'search_kb',
+    'mcp__other__query_metric',
+    'mcp__metric_platform__drop_table',
+    'drop_table',
+    'mcp__a_b__cafa3589__tool_b',
+    'tool_b',
+    'mcp__a__t',
+    't',
+    'empty_tool',
+    '',
+    '   ',
+    None,
+    0,
+    ['mcp__a__t'],
+]
+
+# 适配器助手语料的返回值：三种宿主的形态加边界值。
+# 边界值同时覆盖标量渲染：数字走 ECMAScript 的 Number::toString，布尔是 true / false。
+HELPER_TEXT_VALUES = [
+    '取数结果：provider=metric_platform',
+    '',
+    '  前后空白要保留  ',
+    '多行\n文本',
+    [{'type': 'text', 'text': '证据一'}, {'type': 'text', 'text': '证据二'}],
+    [
+        {'type': 'text', 'text': '证据 A'},
+        {'type': 'image', 'source': {'type': 'base64', 'data': 'AAAA'}},
+        {'type': 'tool_use', 'id': 'toolu_x', 'name': 'query_metric', 'input': {}},
+        {'type': 'text', 'text': '证据 B'},
+    ],
+    [{'type': 'text', 'text': ''}],
+    [{'type': 'image'}],
+    [],
+    ['裸字符串', {'type': 'text', 'text': '块'}],
+    [1, True, None],
+    {'text': 'DSH 返回值文本'},
+    {'text': 123},
+    {'content': [{'type': 'text', 'text': '嵌套 content'}]},
+    {'output': [{'type': 'text', 'text': '嵌套 output'}]},
+    {'content': 'content 是字符串'},
+    {'output': {'content': [{'type': 'text', 'text': '三层'}]}},
+    {'content': None},
+    {'content': None, 'output': [{'type': 'text', 'text': 'content 为 null 时的口径'}]},
+    {
+        'content': [{'type': 'text', 'text': '优先 content'}],
+        'output': [{'type': 'text', 'text': '不该取 output'}],
+    },
+    {'type': 'tool_result', 'output': 'output 是字符串'},
+    {'type': 'image'},
+    {},
+    [[{'type': 'text', 'text': '嵌套数组'}], '外层字符串'],
+] + BOUNDARY_VALUES
+
+# 三个助手的调用方式：与 ts_driver.mjs 的 HELPER_CALLS 一一对应。
+# 取文本包成 {text}，这样两侧比较的是同一形状，失败信息也能一眼看出取到了哪段文本。
+HELPER_CALLS = {
+    'isToolAllowed': lambda item: is_tool_allowed(item.get('plan'), item.get('toolName')),
+    'toolArgumentView': lambda item: tool_argument_view(item.get('plan'), item.get('toolName')),
+    'extractToolResultText': lambda item: {'text': extract_tool_result_text(item.get('value'))},
+}
 
 
 def _render(value):
@@ -426,6 +528,105 @@ def compare_plans(profile, work_dir):
     return passed, failures
 
 
+def helper_corpus(real_plan=None):
+    """
+    组装适配器助手的差分语料。
+
+    静态部分是「每个计划与每个工具名交叉」加一组返回值形态；若拿到真实接入计划，再把它
+    的白名单、拒绝清单、默认参数表展开成同样的交叉，让线上名字也参与比对。真实计划里
+    可能有静态语料想不到的名字形态（端点撞名的指纹、Provider 自带的命名），那正是要防的。
+    """
+    items = []
+    for plan in HELPER_PLANS:
+        for name in HELPER_TOOL_NAMES:
+            items.append({'fn': 'isToolAllowed', 'plan': plan, 'toolName': name})
+            items.append({'fn': 'toolArgumentView', 'plan': plan, 'toolName': name})
+    for value in HELPER_TEXT_VALUES:
+        items.append({'fn': 'extractToolResultText', 'value': value})
+    if isinstance(real_plan, dict):
+        items.extend(real_helper_items(real_plan))
+    return items
+
+
+def real_helper_items(real_plan):
+    """把真实接入计划展开成助手语料：白名单、拒绝清单与默认参数表里的名字各跑一遍。"""
+    names = []
+    for key in ('allowedTools', 'deniedTools'):
+        values = real_plan.get(key)
+        if isinstance(values, list):
+            names.extend([item for item in values if isinstance(item, str)])
+    table = real_plan.get('toolArguments')
+    if isinstance(table, dict):
+        names.extend([key for key in table.keys()])
+    names.extend(['mcp__not_declared__query_metric', 'not_declared', ''])
+    items = []
+    for plan_view in (real_plan, None):
+        for name in names:
+            items.append({'fn': 'isToolAllowed', 'plan': plan_view, 'toolName': name})
+            items.append({'fn': 'toolArgumentView', 'plan': plan_view, 'toolName': name})
+    return items
+
+
+def compare_helpers(items, work_dir):
+    """
+    比对三个适配器助手在一整批语料上的输出（规范化文本与摘要）。
+
+    这三件事只消费接入计划与服务端形状，两侧必须逐字段一致，拒绝原因也逐字一致：
+    文案不同会让「同一件事」在两个宿主里报出两种说法，接第四个宿主时没人知道该信哪个。
+    """
+    cases_path = os.path.join(work_dir, 'helpers.json')
+    _write_json(cases_path, items)
+    payload = _run_ts_driver({'mode': 'helpers', 'casesPath': cases_path}, work_dir)
+    ts_results = payload.get('results') if isinstance(payload.get('results'), list) else []
+    if len(ts_results) != len(items):
+        sys.stderr.write('[环境问题] TS 侧助手结果数不符。\n')
+        sys.exit(2)
+
+    passed = 0
+    failures = []
+    for index, item in enumerate(items):
+        call = HELPER_CALLS.get(item.get('fn'))
+        try:
+            ours = _render(call(item))
+            ours_error = None
+        except Exception as error:  # noqa: BLE001 - 这个分支本身就是「两侧都不该抛」的断言
+            ours = None
+            ours_error = type(error).__name__
+        theirs = ts_results[index]
+        ts_error = theirs.get('error').get('name') if isinstance(theirs.get('error'), dict) else None
+
+        if ours_error is not None or ts_error is not None:
+            if ours_error is not None and ts_error is not None and ours_error == ts_error:
+                passed += 1
+                continue
+            failures.append({
+                'label': '适配器助手 ' + str(item.get('fn')),
+                'reason': '错误形态不一致：Python 抛 ' + str(ours_error) + '，TS 抛 ' + str(ts_error),
+            })
+            continue
+
+        if ours['canonical'] == theirs.get('canonical') and ours['digest'] == theirs.get('digest'):
+            passed += 1
+            continue
+        failures.append({
+            'label': '适配器助手 ' + str(item.get('fn')),
+            'index': index,
+            'input': item,
+            'canonical_py': ours['canonical'],
+            'canonical_ts': theirs.get('canonical'),
+        })
+    return passed, failures
+
+
+def helper_counts(items):
+    """按助手名统计语料条数，用来证明三条路径都真的被覆盖到。"""
+    counts = {}
+    for item in items:
+        name = str(item.get('fn'))
+        counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
 def main(argv):
     """主流程。"""
     parser = argparse.ArgumentParser(add_help=True, description='sdk-ts 与 sdk-py 的差分测试')
@@ -476,6 +677,7 @@ def main(argv):
         total_failures.extend(failures_b)
 
         passed_c = 0
+        real_plan = None
         if options.skip_profile:
             sys.stdout.write('\n[C] 真实 Profile 的接入计划：已按 --skip-profile 跳过\n')
         else:
@@ -500,6 +702,25 @@ def main(argv):
                 ' 组，不同 ' + str(len(failures_c)) + ' 组\n'
             )
             total_failures.extend(failures_c)
+            try:
+                real_plan = build_mount_plan(profile, {})
+            except Exception:  # noqa: BLE001 - 计划不可用时退回静态语料，[C] 已经报过真实原因
+                real_plan = None
+
+        items_d = helper_corpus(real_plan)
+        counts_d = helper_counts(items_d)
+        sys.stdout.write('\n[D] 适配器助手语料（白名单闸门、默认参数视图、结果取文本）\n')
+        sys.stdout.write(
+            '      语料组成：' +
+            '、'.join(name + ' ' + str(count) + ' 条' for name, count in sorted(counts_d.items())) +
+            ('，含真实接入计划展开' if real_plan is not None else '，仅静态语料') + '\n'
+        )
+        passed_d, failures_d = compare_helpers(items_d, work_dir)
+        sys.stdout.write(
+            '      共 ' + str(len(items_d)) + ' 条，逐字节相同 ' + str(passed_d) +
+            ' 条，不同 ' + str(len(failures_d)) + ' 条\n'
+        )
+        total_failures.extend(failures_d)
 
         if len(total_failures) > 0:
             sys.stdout.write('\n差异明细：\n')
@@ -511,7 +732,11 @@ def main(argv):
                         sys.stdout.write('      TS    ：' + _clip(failure['canonical_ts'], 400) + '\n')
                     continue
                 sys.stdout.write(
-                    '  ✗ ' + failure['label'] + ' 第 ' + str(failure['index']) + ' 条不一致\n' +
+                    '  ✗ ' + failure['label'] + ' 第 ' + str(failure['index']) + ' 条不一致\n'
+                )
+                if 'input' in failure:
+                    sys.stdout.write('      输入：' + _clip(_short_json(failure['input']), 300) + '\n')
+                sys.stdout.write(
                     '      Python：' + _clip(failure['canonical_py'], 300) + '\n' +
                     '      TS    ：' + _clip(failure['canonical_ts'], 300) + '\n'
                 )
@@ -521,7 +746,8 @@ def main(argv):
         sys.stdout.write('\n结论：两侧等价。\n')
         sys.stdout.write(
             '  边界语料 ' + str(len(BOUNDARY_VALUES)) + ' 条、随机语料 ' + str(options.random_count) +
-            ' 组、真实 Profile 的计划 ' + str(passed_c) + ' 组 options，规范化 JSON 逐字节相同。\n'
+            ' 组、真实 Profile 的计划 ' + str(passed_c) + ' 组 options、适配器助手 ' +
+            str(len(items_d)) + ' 条，规范化 JSON 逐字节相同。\n'
         )
         return 0
     finally:

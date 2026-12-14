@@ -82,8 +82,11 @@ def test_profile_delta_and_profile_are_both_accepted():
 
 
 def test_all_contract_groups_run(capsys):
-    """在真实用例目录上跑一遍：94 条必须全过（含用例数守卫）。"""
+    """在真实用例目录上跑一遍：120 条必须全过（含用例数守卫）。"""
     code = run_cases.main([])
     assert code == 0
     output = capsys.readouterr().out
-    assert '总计：通过 94，失败 0' in output
+    assert '总计：通过 120，失败 0' in output
+    # 适配器助手那一组必须真的被跑过：组级 target 是 isToolAllowed，用例级 target 分三路，
+    # 分派没接上时这组会整体消失，而不是变红。
+    assert 'shared-helpers（target isToolAllowed）：通过 26，失败 0' in output

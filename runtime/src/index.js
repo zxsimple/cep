@@ -8,6 +8,8 @@
  * ③ agent/pre-step 注入回合段（用 MountPlan 与本轮 Profile 在本地渲染，零回源）；
  * ④ 配置归一化、日志双通道、消息工厂、关停 disposer。
  * 判据很简单：这段代码换到 Claude 宿主上还成立吗？成立就该在 SDK，不成立才留这里。
+ * 三件「换宿主仍成立」的消费逻辑已收进 SDK 的适配器助手：白名单判定（isToolAllowed）、
+ * 默认参数视图（toolArgumentView）、结果取文本（extractToolResultText）。
  *
  * 【必须守住的架构约束】（违反即返工）
  * C1 本文件不出现任何 token 统计或估算：预算裁剪是 CEP 编译 Profile 时的职责。
@@ -44,9 +46,12 @@ import {
   buildMountPlan,
   createCliChannel,
   createMcpChannel,
+  extractToolResultText,
+  isToolAllowed,
   loadSkillBodies,
   mergeToolArguments,
-  shutdownAllMcp
+  shutdownAllMcp,
+  toolArgumentView
 } from './sdk.js'
 
 /** Cordis 插件名；同时作为所有注入消息的 source.kind（C3）。 */
@@ -735,8 +740,10 @@ function registerCepTools(ctx, input) {
     const toolName = typeof spec.name === 'string' ? spec.name : ''
     if (toolName === '') continue
     const rawChannel = typeof spec.channel === 'string' ? spec.channel.trim() : ''
+    // 白名单判定交给 SDK（全名与裸名都认，依据是 MountPlan.allowedTools 而不是宿主的
+    // 工具清单）：这里只保留「命中白名单 → 走 mcp 通道」这一步通道归属。
     let channel
-    if (index.serverByTool.has(toolName)) {
+    if (isToolAllowed(plan, toolName).allowed) {
       channel = 'mcp'
     } else if (index.cliByName.has(toolName)) {
       channel = 'cli'
@@ -849,7 +856,9 @@ function buildToolDefinition(input) {
     parameters: TOOL_PARAMETERS,
     output: {
       schema: TOOL_OUTPUT_SCHEMA,
-      render: (_args, value) => [{ type: 'text', text: value.text }]
+      // 取文本由 SDK 负责，见 extractToolResultText：DSH 的返回值可能是 {text}、字符串
+      // 或块数组，只读 value.text 会让其中一种形态在渲染时变成 undefined。
+      render: (_args, value) => [{ type: 'text', text: extractToolResultText(value) }]
     },
     async execute(args, exec) {
       const agent = exec === undefined || exec === null ? undefined : exec.agent
@@ -857,9 +866,14 @@ function buildToolDefinition(input) {
       const scene = activeSceneOf(agent, fallbackScene)
       const warnings = []
       // 默认参数与 {task} 替换由 SDK 负责：接入描述自带默认值 < 场景固化默认值 < 本轮调用参数。
+      // 入参视图也从 SDK 取（toolArgumentView）：默认参数表在接入计划里已按工具名合并好，
+      // 适配器不需要再认识 Profile 的工具结构。
       const callArgs =
         constraints !== null && typeof constraints === 'object' ? constraints : {}
-      const merged = mergeToolArguments(spec, callArgs, { task, warnings })
+      const merged = mergeToolArguments(toolArgumentView(input.plan, toolName), callArgs, {
+        task,
+        warnings
+      })
       for (const warning of warnings) logger.warn(warning)
       let result
       if (input.channel === 'mcp' || input.channel === 'cli') {
@@ -1166,10 +1180,12 @@ function extractTaskText(messages) {
     const message = messages[index]
     if (message === null || typeof message !== 'object') continue
     if (message.role !== 'user') continue
-    const text = messageText(message)
-    if (text === null) continue
-    if (fallback === null) fallback = text
-    if (isUserAuthored(message)) return text
+    // 消息内容与工具结果同形（字符串或内容块数组），取文本由 SDK 负责，见
+    // extractToolResultText；这里只把空文本压成「没有任务原文」。
+    const raw = extractToolResultText(message.content)
+    if (raw.trim() === '') continue
+    if (fallback === null) fallback = raw
+    if (isUserAuthored(message)) return raw
   }
   return fallback
 }
@@ -1183,24 +1199,6 @@ function isUserAuthored(message) {
   const source = message.source
   if (source === null || typeof source !== 'object') return false
   return source.kind === 'user'
-}
-
-/**
- * 提取消息里的纯文本内容。
- * @param {object} message 消息。
- * @returns {string|null} 文本；没有文本块时为 null。
- */
-function messageText(message) {
-  const content = message.content
-  if (typeof content === 'string') return content.trim() === '' ? null : content
-  if (!Array.isArray(content)) return null
-  const parts = []
-  for (const block of content) {
-    if (block === null || typeof block !== 'object') continue
-    if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text)
-  }
-  const joined = parts.join('\n').trim()
-  return joined === '' ? null : joined
 }
 
 /**

@@ -69,8 +69,11 @@ export { CODE_ROOT, isoWithOffset, resolveClaudeHome, ROOT_HINTS, RUNTIME_ROOT }
 export {
   buildAllowlist,
   checkDecoupled,
+  extractToolResultText,
   filterArguments,
+  isToolAllowed,
   loadSkillBodies,
   mergeToolArguments,
-  stripDeclarativeKeys
+  stripDeclarativeKeys,
+  toolArgumentView
 } from './sdk.js'

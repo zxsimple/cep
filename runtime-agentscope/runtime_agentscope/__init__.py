@@ -7,7 +7,10 @@
 
 【本包向 sdk-py 要了什么】
 fetch_profile、build_mount_plan、load_skill_bodies、merge_tool_arguments、
-filter_arguments、build_ledger_record、write_ledger_line、check_decoupled。
+filter_arguments、build_ledger_record、write_ledger_line、check_decoupled，
+以及三个适配器助手：is_tool_allowed（白名单闸门）、tool_argument_view（默认参数视图）、
+extract_tool_result_text（工具结果取文本）。这三件事本身是宿主无关的消费逻辑，收在 SDK
+里；本包只保留「把它们的结论翻成 AgentScope 的异常与消息结构」这一段。
 这张清单之外还出现 SDK 的别的东西，就是宿主逻辑回流的信号——本轮改造要消除的正是这个。
 
 【本包向 AgentScope 要了什么】
@@ -24,7 +27,6 @@ from .arguments import (
     effective_input_schema,
     filter_arguments,
     merge_arguments,
-    plan_tool_view,
 )
 from .errors import AgentScopeMountError, ToolNotAllowedError
 from .ledger import RUNTIME_LABEL, build_turn_record, declared_tools, mount_summary, write_record
@@ -38,7 +40,7 @@ from .mcp_mount import (
 )
 from .mount import SKILL_SECTION_PREFIX, build_context, compose_system_prompt, fetch_context
 from .paths import CODE_ROOT, ROOT_HINTS, RUNTIME_ROOT, resolve_home, resolve_node_executable
-from .results import chunk_text, extract_evidence, message_tool_results, text_of_blocks, tool_result_text
+from .results import extract_evidence, message_tool_results
 from .runtime import OUTCOMES, AgentScopeRuntime, attach_middleware
 from .scripted_model import ScriptedChatModel
 
@@ -60,7 +62,6 @@ __all__ = [
     'build_context',
     'build_permission_context',
     'build_turn_record',
-    'chunk_text',
     'compose_system_prompt',
     'declared_tools',
     'effective_input_schema',
@@ -70,13 +71,10 @@ __all__ = [
     'merge_arguments',
     'message_tool_results',
     'mount_summary',
-    'plan_tool_view',
     'resolve_home',
     'resolve_node_executable',
     'split_tool_name',
-    'text_of_blocks',
     'to_mcp_config',
-    'tool_result_text',
     'write_record',
     'CODE_ROOT',
     'ROOT_HINTS',

@@ -1,0 +1,404 @@
+{
+  "group": "shared-helpers",
+  "description": "锁住三个「宿主无关、但每个适配器都会各写一遍」的消费逻辑：白名单闸门（isToolAllowed）、默认参数视图（toolArgumentView）、工具结果取文本（extractToolResultText）。三组用例同在一个文件，因为它们是同一个问题的三个面：宿主消费接入计划时必须收敛到 SDK 的三件事。",
+  "target": "isToolAllowed",
+  "howToRun": "按用例级 target 分派：isToolAllowed(plan, toolName) / toolArgumentView(plan, toolName) / extractToolResultText(value)。extractToolResultText 的分派把返回值包成 {text}，让 expect 能一眼看出取到的是哪段文本。",
+  "cases": [
+    {
+      "id": "full-name-allowed",
+      "description": "全名 mcp__metric_platform__query_metric 命中最常见形态：allowed 为 true，reason 为空串（放行不需要解释），bareName 取最后一段——宿主拿到裸名才能去找 get_tool。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {
+          "allowedTools": [
+            "mcp__metric_platform__query_metric",
+            "mcp__metric_platform__search_kb"
+          ],
+          "deniedTools": ["Bash", "Read"]
+        },
+        "toolName": "mcp__metric_platform__query_metric"
+      },
+      "expect": {
+        "allowed": true,
+        "reason": "",
+        "bareName": "query_metric"
+      }
+    },
+    {
+      "id": "bare-name-allowed",
+      "description": "裸名 search_kb 同样命中：AgentScope 的 get_tool 要裸名、list_tools 返回全名，闸门必须两种都认，否则适配器得在调用点各猜一遍名字形态。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {
+          "allowedTools": [
+            "mcp__metric_platform__query_metric",
+            "mcp__metric_platform__search_kb"
+          ],
+          "deniedTools": ["Bash"]
+        },
+        "toolName": "search_kb"
+      },
+      "expect": {
+        "allowed": true,
+        "reason": "",
+        "bareName": "search_kb"
+      }
+    },
+    {
+      "id": "full-name-on-other-server-denied",
+      "description": "mcp__b__query_metric 与白名单里的 mcp__a__query_metric 裸名相同、server 不同，必须拒绝：全名要求精确命中。按裸名放行会把请求发给错误的 server，取到错数据源却不报错。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {
+          "allowedTools": ["mcp__a__query_metric"],
+          "deniedTools": []
+        },
+        "toolName": "mcp__b__query_metric"
+      },
+      "expect": {
+        "allowed": false,
+        "bareName": "query_metric",
+        "reason": "工具 mcp__b__query_metric 不在本场景的 Profile 工具清单里（MountPlan.allowedTools 白名单）：默认拒绝，不得调用。若这是必需的取数能力，应由 CEP 在 Profile 的 tools 里声明并重新下发，而不是由运行时临时放行。"
+      }
+    },
+    {
+      "id": "denied-tools-win-over-allowed",
+      "description": "同一工具既在 allowedTools 又在 deniedTools 时按拒绝处理：显式拒绝比白名单更硬。反之会让一纸拒绝清单变成摆设，读起来还像已经收紧了。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {
+          "allowedTools": ["mcp__metric_platform__query_metric"],
+          "deniedTools": ["query_metric"]
+        },
+        "toolName": "mcp__metric_platform__query_metric"
+      },
+      "expect": {
+        "allowed": false,
+        "bareName": "query_metric",
+        "reason": "工具 mcp__metric_platform__query_metric 在 deniedTools 显式拒绝清单里：显式拒绝优先于白名单，不得调用。若确实需要，应由 CEP 在 Profile 的 deniedTools 里去掉它并重新下发，而不是由运行时临时放行。"
+      }
+    },
+    {
+      "id": "denied-full-name-matches-bare-call",
+      "description": "deniedTools 里写的是全名、宿主回调给的是裸名，也必须拒绝：拒绝按「全名精确、裸名同义」匹配，宁严勿松。漏掉这一条，拒绝清单只在某一种名字形态下生效。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {
+          "allowedTools": ["mcp__metric_platform__query_metric"],
+          "deniedTools": ["mcp__metric_platform__query_metric"]
+        },
+        "toolName": "query_metric"
+      },
+      "expect": {
+        "allowed": false,
+        "bareName": "query_metric",
+        "reason": "工具 query_metric 在 deniedTools 显式拒绝清单里：显式拒绝优先于白名单，不得调用。若确实需要，应由 CEP 在 Profile 的 deniedTools 里去掉它并重新下发，而不是由运行时临时放行。"
+      }
+    },
+    {
+      "id": "not-listed-denied-with-actionable-reason",
+      "description": "不在白名单时必须默认拒绝，且 reason 要可操作：说清下一步该找谁、改什么（CEP 改 Profile 的 tools 并重新下发），而不是只说「不允许」——那会让宿主侧的人去改适配器，把责任方改反。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {
+          "allowedTools": ["mcp__metric_platform__search_kb"],
+          "deniedTools": ["Bash"]
+        },
+        "toolName": "mcp__metric_platform__query_metric"
+      },
+      "expect": {
+        "allowed": false,
+        "bareName": "query_metric",
+        "reason": "工具 mcp__metric_platform__query_metric 不在本场景的 Profile 工具清单里（MountPlan.allowedTools 白名单）：默认拒绝，不得调用。若这是必需的取数能力，应由 CEP 在 Profile 的 tools 里声明并重新下发，而不是由运行时临时放行。"
+      }
+    },
+    {
+      "id": "empty-plan-denied",
+      "description": "空计划（没有 allowedTools、没有 deniedTools）按默认拒绝：空白名单是「本场景没有可用工具」的合法状态，不是「不限工具」。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {},
+        "toolName": "query_metric"
+      },
+      "expect": {
+        "allowed": false,
+        "bareName": "query_metric",
+        "reason": "工具 query_metric 不在本场景的 Profile 工具清单里（MountPlan.allowedTools 白名单）：默认拒绝，不得调用。若这是必需的取数能力，应由 CEP 在 Profile 的 tools 里声明并重新下发，而不是由运行时临时放行。"
+      }
+    },
+    {
+      "id": "null-plan-denied",
+      "description": "plan 为 null 时同样拒绝且不抛错：挂载失败时适配器手里就是 null，闸门不能因此崩在自检里，也不能因为「没有计划」而放行。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": null,
+        "toolName": "mcp__metric_platform__query_metric"
+      },
+      "expect": {
+        "allowed": false,
+        "bareName": "query_metric",
+        "reason": "工具 mcp__metric_platform__query_metric 不在本场景的 Profile 工具清单里（MountPlan.allowedTools 白名单）：默认拒绝，不得调用。若这是必需的取数能力，应由 CEP 在 Profile 的 tools 里声明并重新下发，而不是由运行时临时放行。"
+      }
+    },
+    {
+      "id": "empty-name-denied",
+      "description": "工具名为空时拒绝，并把责任方指向宿主接线：没有名字就无从判定，按默认拒绝；把它说成 Profile 的问题会让人去改错的配置文件。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {
+          "allowedTools": ["mcp__metric_platform__query_metric"]
+        },
+        "toolName": "   "
+      },
+      "expect": {
+        "allowed": false,
+        "bareName": "",
+        "reason": "工具名为空：无法判定是否在白名单内，按默认拒绝处理。这是宿主接线的问题（回调没有给出工具名），不是 Profile 的问题：先修宿主侧的取值来源，再谈放行。"
+      }
+    },
+    {
+      "id": "collided-server-name-bare-is-last-segment",
+      "description": "服务名自带 __ 指纹（端点撞名时 SDK 追加）时，裸名必须是最后一个 __ 之后的部分：按固定三段切分会把 mcp__a_b__cafa3589__tool_b 判成拆不开，进而整条丢掉——而它正是「不同端点必须区分」那条规则的产物。",
+      "target": "isToolAllowed",
+      "input": {
+        "plan": {
+          "allowedTools": ["mcp__a_b__cafa3589__tool_b"]
+        },
+        "toolName": "mcp__a_b__cafa3589__tool_b"
+      },
+      "expect": {
+        "allowed": true,
+        "reason": "",
+        "bareName": "tool_b"
+      }
+    },
+    {
+      "id": "argument-view-full-name",
+      "description": "全名查默认参数：计划里以 Profile 原名（裸名）为键，闸门与白名单用全名，视图层一次收敛。返回 {name, argument_defaults}，正是 mergeToolArguments 要的形状。",
+      "target": "toolArgumentView",
+      "input": {
+        "plan": {
+          "toolArguments": {
+            "query_ontology": { "domain": "logistics/sc" }
+          }
+        },
+        "toolName": "mcp__metric_platform__query_ontology"
+      },
+      "expect": {
+        "name": "query_ontology",
+        "argument_defaults": { "domain": "logistics/sc" }
+      }
+    },
+    {
+      "id": "argument-view-bare-name",
+      "description": "裸名查默认参数，结果与全名一致：调用方不该为了拿默认参数先自己拆一次名字。",
+      "target": "toolArgumentView",
+      "input": {
+        "plan": {
+          "toolArguments": {
+            "query_ontology": { "domain": "logistics/sc" }
+          }
+        },
+        "toolName": "query_ontology"
+      },
+      "expect": {
+        "name": "query_ontology",
+        "argument_defaults": { "domain": "logistics/sc" }
+      }
+    },
+    {
+      "id": "argument-view-missing-tool",
+      "description": "工具不在默认参数表里时返回空默认参数而不是抛错：默认参数是可选缺省，为一个不存在的缺省让整次调用崩掉，就是「取不到数」的另一种写法。",
+      "target": "toolArgumentView",
+      "input": {
+        "plan": {
+          "toolArguments": {
+            "query_ontology": { "domain": "logistics/sc" }
+          }
+        },
+        "toolName": "search_kb"
+      },
+      "expect": {
+        "name": "search_kb",
+        "argument_defaults": {}
+      }
+    },
+    {
+      "id": "argument-view-empty-plan",
+      "description": "空计划返回 {name: 裸名, argument_defaults: {}}：name 仍要给出，调用方合并后还要用它建工具视图。",
+      "target": "toolArgumentView",
+      "input": {
+        "plan": {},
+        "toolName": "mcp__metric_platform__query_metric"
+      },
+      "expect": {
+        "name": "query_metric",
+        "argument_defaults": {}
+      }
+    },
+    {
+      "id": "argument-view-null-plan",
+      "description": "plan 为 null 时不抛错，返回空默认参数并保留裸名：挂载失败时适配器手里就是 null。",
+      "target": "toolArgumentView",
+      "input": {
+        "plan": null,
+        "toolName": "mcp__x__query_metric"
+      },
+      "expect": {
+        "name": "query_metric",
+        "argument_defaults": {}
+      }
+    },
+    {
+      "id": "argument-view-keeps-task-placeholder",
+      "description": "视图必须原样保留 {task} 字面量：替换发生在调用期（mergeToolArguments），计划与视图都只搬字面量。提前替换会把「没有任务文本」变成「检索全库」。",
+      "target": "toolArgumentView",
+      "input": {
+        "plan": {
+          "toolArguments": {
+            "search_kb": { "query": "{task}", "max_results": 5 }
+          }
+        },
+        "toolName": "mcp__metric_platform__search_kb"
+      },
+      "expect": {
+        "name": "search_kb",
+        "argument_defaults": { "query": "{task}", "max_results": 5 }
+      }
+    },
+    {
+      "id": "text-plain-string",
+      "description": "纯字符串原样返回：最常见形态，不得做任何裁剪或加引号——证据正文要逐字可引用。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": "取数结果：provider=metric_platform，返回 1 条证据"
+      },
+      "expect": {
+        "text": "取数结果：provider=metric_platform，返回 1 条证据"
+      }
+    },
+    {
+      "id": "text-single-block",
+      "description": "单块块数组取到块里的 text，而不是整个块对象的 JSON：把块数组当字符串处理会得到 [object Object]，那是结构不是证据。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": [
+          { "type": "text", "text": "单块证据：来源 metric://sf/timeliness/transfer@v2.3" }
+        ]
+      },
+      "expect": {
+        "text": "单块证据：来源 metric://sf/timeliness/transfer@v2.3"
+      }
+    },
+    {
+      "id": "text-multi-block-joined",
+      "description": "多块按原顺序换行拼接：只取第一块会让证据链后半截消失，而摘要看起来仍然「有内容」。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": [
+          { "type": "text", "text": "证据一：provider=metric_platform" },
+          { "type": "text", "text": "证据二：来源 metric://sf/timeliness/transfer@v2.3" }
+        ]
+      },
+      "expect": {
+        "text": "证据一：provider=metric_platform\n证据二：来源 metric://sf/timeliness/transfer@v2.3"
+      }
+    },
+    {
+      "id": "text-mixed-non-text-blocks",
+      "description": "混入 image / tool_use 等非 text 块时只取 text 块：这些块不是证据正文，混进来会让引用里出现一段 base64 或一个工具调用描述。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": [
+          { "type": "text", "text": "证据 A" },
+          { "type": "image", "source": { "type": "base64", "data": "AAAA" } },
+          { "type": "tool_use", "id": "toolu_x", "name": "query_metric", "input": {} },
+          { "type": "text", "text": "证据 B" }
+        ]
+      },
+      "expect": {
+        "text": "证据 A\n证据 B"
+      }
+    },
+    {
+      "id": "text-nested-content-blocks",
+      "description": "嵌套对象里的 content 是块数组时也要取到文本：Claude 的 tool_result 块就是这个形状，直接对对象取 text 会得到空串。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": {
+          "type": "tool_result",
+          "content": [
+            { "type": "text", "text": "嵌套形态的证据文本" }
+          ]
+        }
+      },
+      "expect": {
+        "text": "嵌套形态的证据文本"
+      }
+    },
+    {
+      "id": "text-nested-output-blocks",
+      "description": "嵌套对象里的 output 是块数组时同样要取文本：AgentScope 的 tool_result 块把块列表放在 output 里，与 Claude 的 content 只是字段名不同。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": {
+          "type": "tool_result",
+          "output": [
+            { "type": "text", "text": "输出证据一" },
+            { "type": "text", "text": "输出证据二" }
+          ]
+        }
+      },
+      "expect": {
+        "text": "输出证据一\n输出证据二"
+      }
+    },
+    {
+      "id": "text-dsh-text-field",
+      "description": "DSH 的返回值是 {text: ...}，直接取该字段：这是三个宿主里最简单的一种，但同样不能靠 JSON.stringify 冒充文本。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": { "text": "DSH 返回值文本" }
+      },
+      "expect": {
+        "text": "DSH 返回值文本"
+      }
+    },
+    {
+      "id": "text-null",
+      "description": "null 返回空串且不抛错：调用方要能区分「没内容」与「报错」，把两者合成异常会让摘要与账本只能写「不知道」。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": null
+      },
+      "expect": {
+        "text": ""
+      }
+    },
+    {
+      "id": "text-empty-array",
+      "description": "空块数组返回空串：这是「工具确实没有返回内容」的事实，不能编造任何占位文本。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": []
+      },
+      "expect": {
+        "text": ""
+      }
+    },
+    {
+      "id": "text-non-text-only-blocks",
+      "description": "只有非 text 块时返回空串：宁可如实显示「没有文本」，也不能把图片块或工具调用块序列化成一段看起来像证据的字符串。",
+      "target": "extractToolResultText",
+      "input": {
+        "value": [
+          { "type": "image", "source": { "type": "base64", "data": "AAAA" } },
+          { "type": "tool_use", "id": "toolu_y", "name": "search_kb", "input": {} }
+        ]
+      },
+      "expect": {
+        "text": ""
+      }
+    }
+  ]
+}

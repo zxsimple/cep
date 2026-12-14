@@ -229,7 +229,10 @@ test('用例 15：canUseTool 放行已声明工具、拒绝未声明工具', asy
     const denied = await permission.canUseTool('Bash', { command: 'rm -rf /' })
     assert.equal(denied.behavior, 'deny')
     assert.ok(denied.message.includes('Bash'))
-    assert.ok(denied.message.includes('不在本场景的 Profile 工具清单里'))
+    // Bash 同时不在白名单且落在 deniedTools 里，闸门按「显式拒绝更硬」报后者：
+    // 文案必须说清是显式拒绝，而不是含糊的「不允许」，否则排查时会去找错清单。
+    assert.ok(denied.message.includes('deniedTools 显式拒绝清单里'))
+    assert.ok(denied.message.includes('不得调用'))
     assert.equal(permission.decisions.length, 1, '拒绝必须留痕，供账本与排查')
 
     const stray = await permission.canUseTool('mcp__metric_platform__drop_table', {})

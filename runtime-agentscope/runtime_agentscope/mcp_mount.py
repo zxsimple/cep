@@ -19,6 +19,8 @@ list_tools 返回带前缀的全名，get_tool 要裸名。适配器只在一个
 enable_tools 只影响「给模型看什么」，不阻止「调用什么」。真正的拦截由三处共同承担：
 注册进 Toolkit 的只有白名单内的工具、权限上下文只给白名单放行、直调入口再过一次
 assert_tool_allowed。这是本宿主与本仓库契约之间唯一需要额外补的一层。
+判定本身不再由本文件实现：全名与裸名怎么归一、默认拒绝与 deniedTools 谁优先，
+都是三个宿主共用的语义，收在 SDK 的 is_tool_allowed 里（本文件只把它的结论翻成异常）。
 
 约定：注释与错误信息使用中文（全角标点），标识符使用英文。
 本文件不使用反引号。
@@ -29,6 +31,8 @@ import re
 
 from agentscope.mcp import HttpMCPConfig, MCPClient, StdioMCPConfig
 from agentscope.permission import PermissionBehavior, PermissionContext, PermissionMode, PermissionRule
+
+import sdk_py as sdk
 
 from .errors import AgentScopeMountError, ToolNotAllowedError
 
@@ -49,17 +53,31 @@ def split_tool_name(full_name):
     """
     把 mcp__server__tool 拆成 (server, tool)。
 
-    返回 (None, None) 表示不是合法的 MCP 全名。拆不开就不猜：猜错名字的后果是去调
-    另一个工具，而错误信息只会说「工具不存在」。
+    规则与 SDK 的 is_tool_allowed 同一条：server 是前缀之后到最后一个双下划线为止，
+    tool 是最后一个双下划线之后。为什么要从后往前找：接入端点撞名时 SDK 会给服务名
+    追加指纹，白名单里于是出现 mcp__a_b__cafa3589__tool_b 这种四段形式。按固定三段切
+    会把它判成拆不开，而 SDK 的闸门已经放行它——闸门放行、宿主却取不到客户端，表现是
+    「工具在白名单里却报接入点没有连接」，比直接拒绝更难查。
+
+    返回 (None, None) 表示不是合法的 MCP 全名：猜一个 server 会让调用落到另一个
+    Provider 上，比直接失败更难查。
     """
     if not isinstance(full_name, str):
         return None, None
-    if not full_name.startswith(MCP_TOOL_PREFIX):
+    # 与 SDK 的闸门同一口径：先裁首尾空白。闸门会放行带空白的名字，宿主这里若原样
+    # 判断就会「闸门说可调、适配器说拆不开」。
+    raw = full_name.strip()
+    if not raw.startswith(MCP_TOOL_PREFIX):
         return None, None
-    parts = full_name.split('__')
-    if len(parts) != 3 or parts[0] != 'mcp' or parts[1] == '' or parts[2] == '':
+    rest = raw[len(MCP_TOOL_PREFIX):]
+    cut = rest.rfind('__')
+    if cut <= 0:
         return None, None
-    return parts[1], parts[2]
+    server = rest[:cut]
+    tool = rest[cut + 2:]
+    if server == '' or tool == '':
+        return None, None
+    return server, tool
 
 
 def allowed_tools_by_server(plan):
@@ -202,14 +220,15 @@ def assert_tool_allowed(plan, tool_name):
     """
     直调入口的白名单闸门：不在白名单里就抛错，不做降级。
 
-    enable_tools 挡不住 get_tool（见文件头），因此这一层不是重复劳动。
+    enable_tools 挡不住 get_tool（见文件头），因此这一层不是重复劳动。判定交给 SDK 的
+    is_tool_allowed：全名与裸名怎么归一、空名算谁的问题、deniedTools 与白名单谁优先，
+    三个宿主必须是同一套答案。本函数只剩「把结论翻成宿主自己的异常类型」这一件事——
+    直接抛 SDK 的错误对象会让上层失去 ToolNotAllowedError 这个可判别的宿主契约。
+
+    抛出的 message 就是 SDK 给的 reason（逐字透传）：拒绝原因本身要可操作，宿主不该
+    改写一遍、也不该再拼一句自己的话。
     """
-    names = plan.get('allowedTools') if isinstance(plan, dict) else None
-    allowed = names if isinstance(names, list) else []
-    if tool_name not in allowed:
-        raise ToolNotAllowedError(
-            '工具 ' + str(tool_name) + ' 不在本场景白名单内：默认拒绝，不得调用。'
-            '若这是必需的取数能力，应由 CEP 在 Profile 里声明，而不是运行时临时放行。',
-            {'tool': tool_name},
-        )
+    verdict = sdk.is_tool_allowed(plan, tool_name)
+    if verdict['allowed'] is False:
+        raise ToolNotAllowedError(verdict['reason'], {'tool': tool_name})
     return True

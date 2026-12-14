@@ -1,5 +1,5 @@
 """
-门面（__init__）：SDK 的公开入口，7 个核心函数加通道执行器。
+门面（__init__）：SDK 的公开入口，7 个核心函数、3 个适配器助手加通道执行器。
 
 【为什么有门面】
 宿主适配器只应该 import 这一个模块。核心结构的模块划分（提示词、接入计划、参数、
@@ -15,6 +15,11 @@
   build_ledger_record  构造账本记录
   check_decoupled      解耦自检
 
+【三个适配器助手为什么也在门面里】
+  白名单闸门（is_tool_allowed）、默认参数视图（tool_argument_view）、工具结果取文本
+  （extract_tool_result_text）是三个宿主各写过一遍、各踩过一次坑的消费逻辑。它们与
+  具体宿主无关，因此和核心函数一样必须从门面导出：适配器只 import 这一个模块。
+
 【附加导出为什么存在】
   通道执行器（MCP 与 CLI）是 SDK 的一部分：Profile 下发的是接入方式，必须有人真的
     把子进程拉起来，这件事与宿主无关。
@@ -26,6 +31,12 @@
 本文件不使用反引号。
 """
 
+from .adapter_helpers import (
+    MCP_TOOL_PREFIX,
+    extract_tool_result_text,
+    is_tool_allowed,
+    tool_argument_view,
+)
 from .arguments import (
     DECLARATIVE_KEYS,
     filter_arguments,
@@ -136,6 +147,9 @@ __all__ = [
     'filter_arguments',
     'strip_declarative_keys',
     'build_allowlist',
+    'is_tool_allowed',
+    'tool_argument_view',
+    'extract_tool_result_text',
     'build_ledger_record',
     'check_decoupled',
     'validate_profile',

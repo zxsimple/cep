@@ -49,7 +49,10 @@ import {
   stripDeclarativeKeys,
   buildAllowlist,
   buildLedgerRecord,
-  validateProfile
+  validateProfile,
+  isToolAllowed,
+  toolArgumentView,
+  extractToolResultText
 } from '../src/index.js'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -80,7 +83,12 @@ const TARGETS = {
   validateProfile: (input) => {
     validateProfile(input.profile, input.scene === undefined ? 'timeliness-analysis' : input.scene)
     return { ok: true }
-  }
+  },
+  // 适配器助手：三个函数共用一个用例文件，靠用例级 target 分派。
+  // 取文本的分派包成 {text}，这样 expect 能直接写「取到的是哪段文本」，而不是只断言长度。
+  isToolAllowed: (input) => isToolAllowed(input.plan, input.toolName),
+  toolArgumentView: (input) => toolArgumentView(input.plan, input.toolName),
+  extractToolResultText: (input) => ({ text: extractToolResultText(input.value) })
 }
 
 /** 命令行参数解析结果。 */

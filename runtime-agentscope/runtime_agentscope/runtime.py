@@ -114,7 +114,7 @@ class AgentScopeRuntime:
                 tool = await client.get_tool(bare)
                 # 先把「场景已固定」的必填项从 schema 里摘掉，再挂中间件：
                 # AgentScope 在调用前按 schema 校验，校验失败连中间件都进不去。
-                defaults = arguments.plan_tool_view(self.plan, bare)['argument_defaults']
+                defaults = sdk.tool_argument_view(self.plan, bare)['argument_defaults']
                 tool.input_schema = arguments.effective_input_schema(tool.input_schema, defaults)
                 attach_middleware(tool, middleware)
                 await toolkit.add_tool(tool)
@@ -155,7 +155,7 @@ class AgentScopeRuntime:
             chunk = None
             async for item in outcome:
                 chunk = item
-        text = results.chunk_text(chunk)
+        text = sdk.extract_tool_result_text(chunk)
         return {
             'name': tool_name,
             'text': text,

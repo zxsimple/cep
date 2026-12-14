@@ -8,11 +8,11 @@ AgentScope 的 Agent 自己解析模型给出的 tool_call 并直接调用工具
 回合路径走同一份逻辑：两条路径各写一遍，迟早一条有默认值、另一条没有，而表现只是
 「某个工具偶发取不到数」。
 
-【为什么合并时喂给 SDK 的不是 Profile 里的工具对象】
-merge_tool_arguments 的第二层是 tool.argument_defaults。接入计划里的 toolArguments
-已经是「channel 默认与 argument_defaults 合并后」的结果，把它当成第二层传入，合并结果
-与原对象一致；换掉的收益是适配器不再需要认识 Profile 的工具结构。这是本适配器坚持
-不出现 Profile 字段名的关键一步。
+【为什么本文件不再自己读 toolArguments】
+接入计划里的 toolArguments 是「已合并、按工具名索引的默认参数表」，而
+merge_tool_arguments 要的是 {name, argument_defaults}。这个包装每个宿主都写过一遍，
+写错的表现是「默认参数没生效」，服务端只会回参数不合法——因此它已经收进 SDK，叫
+tool_argument_view。本文件只做中间件与 schema 下放，名字形态的收敛交给 SDK。
 
 约定：注释与错误信息使用中文（全角标点），标识符使用英文。
 本文件不使用反引号。
@@ -21,33 +21,6 @@ merge_tool_arguments 的第二层是 tool.argument_defaults。接入计划里的
 from agentscope.tool import ToolMiddlewareBase
 
 import sdk_py as sdk
-
-from .mcp_mount import split_tool_name
-
-
-def plan_tool_view(plan, tool_name):
-    """
-    从接入计划造一个「只带默认参数」的工具视图。
-
-    参数: plan 接入计划；tool_name 工具名（全名或裸名都接受）。
-    返回: 字典 {name, argument_defaults}，喂给 merge_tool_arguments。
-
-    【为什么要兼容全名与裸名】
-    接入计划的 toolArguments 以 Profile 里的工具名（裸名）为键，而白名单以
-    mcp__server__tool（全名）为键。适配器内部两种名字都在用，这里一次收敛，
-    免得每个调用点各猜一遍——猜错的表现是「默认参数没生效」，而服务端只会回参数不合法。
-    """
-    table = plan.get('toolArguments') if isinstance(plan, dict) else None
-    bare = split_tool_name(tool_name)[1]
-    defaults = {}
-    for key in (tool_name, bare):
-        if isinstance(key, str) and isinstance(table, dict) and isinstance(table.get(key), dict):
-            defaults = table[key]
-            break
-    return {
-        'name': bare if isinstance(bare, str) else tool_name,
-        'argument_defaults': defaults,
-    }
 
 
 def merge_arguments(plan, tool_name, call_args, task=''):
@@ -59,7 +32,7 @@ def merge_arguments(plan, tool_name, call_args, task=''):
     """
     warnings = []
     merged = sdk.merge_tool_arguments(
-        plan_tool_view(plan, tool_name),
+        sdk.tool_argument_view(plan, tool_name),
         call_args if isinstance(call_args, dict) else {},
         {'task': task if isinstance(task, str) else '', 'warnings': warnings},
     )
@@ -94,7 +67,8 @@ def effective_input_schema(tool_schema, defaults):
     因此呈给模型的 schema 应当是「扣掉已由场景固定项」的那一份。这与事实相符：
     模型的必填项本来就该只剩它真正需要决定的那些。
 
-    参数: tool_schema 工具原始 schema；defaults 场景默认参数（接入计划的 toolArguments）。
+    参数: tool_schema 工具原始 schema；defaults 场景默认参数，由
+          sdk.tool_argument_view 从接入计划里取。
     返回: 新的 schema 字典（不改原对象）；没有需要摘掉的键时原样返回。
     """
     if not isinstance(tool_schema, dict):

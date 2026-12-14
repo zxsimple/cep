@@ -11,7 +11,10 @@
  *   node ts_driver.mjs <request.json>
  *   request.mode = canonical：读 valuesPath 指向的 JSON 数组，逐项算规范化文本与摘要；
  *   request.mode = plan：读 casesPath 指向的数组（每项含 profile 与 options），
- *     逐项算 buildMountPlan 的规范化文本与摘要；实现抛错时回 {error: {name}}。
+ *     逐项算 buildMountPlan 的规范化文本与摘要；实现抛错时回 {error: {name}}；
+ *   request.mode = helpers：读 casesPath 指向的数组（每项含 fn 与调用参数），
+ *     逐项算三个适配器助手的返回值并渲染成规范化文本与摘要。三个助手两侧同名同义，
+ *     因此差分不需要额外翻译层。
  *
  * 输出到标准输出：一个 JSON 对象 {results: [...]}。
  *
@@ -28,7 +31,19 @@ const PACKAGE_ROOT = resolve(SCRIPT_DIR, '..')
 const REPO_ROOT = resolve(PACKAGE_ROOT, '..')
 
 const { canonicalJson, sha256Hex } = await import(resolve(REPO_ROOT, 'sdk-ts', 'src', 'canonical.js'))
-const { buildMountPlan } = await import(resolve(REPO_ROOT, 'sdk-ts', 'src', 'index.js'))
+const { buildMountPlan, isToolAllowed, toolArgumentView, extractToolResultText } = await import(
+  resolve(REPO_ROOT, 'sdk-ts', 'src', 'index.js')
+)
+
+/**
+ * 适配器助手的分派表：函数名与调用方式。取文本包成 {text}，与 Python 侧同构。
+ * @type {Record<string, (item: any) => any>}
+ */
+const HELPER_CALLS = {
+  isToolAllowed: (item) => isToolAllowed(item.plan, item.toolName),
+  toolArgumentView: (item) => toolArgumentView(item.plan, item.toolName),
+  extractToolResultText: (item) => ({ text: extractToolResultText(item.value) })
+}
 
 /**
  * 把一项结果渲染成「规范化文本加摘要」。
@@ -57,6 +72,17 @@ if (request.mode === 'canonical') {
   results = items.map((item) => {
     try {
       return render(buildMountPlan(item.profile, item.options === undefined ? {} : item.options))
+    } catch (error) {
+      return { error: { name: String(error && error.name === undefined ? 'Error' : error.name) } }
+    }
+  })
+} else if (request.mode === 'helpers') {
+  const items = JSON.parse(readFileSync(request.casesPath, 'utf8'))
+  results = items.map((item) => {
+    try {
+      const call = HELPER_CALLS[item.fn]
+      if (call === undefined) throw new Error('未知的助手名：' + String(item.fn))
+      return render(call(item))
     } catch (error) {
       return { error: { name: String(error && error.name === undefined ? 'Error' : error.name) } }
     }

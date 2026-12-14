@@ -29,6 +29,7 @@ import {
   buildAllowlist,
   buildMountPlan as buildSdkMountPlan,
   endpointSignature,
+  isToolAllowed,
   loadSkillBodies,
   normalizeMcpServer,
   sanitizeServerName,
@@ -333,7 +334,6 @@ export function buildPermissionOptions(plan, options) {
   // 白名单由 SDK 从计划里取（只留 mcp__server__tool 形态并去重排序），宿主不自带规则，
   // 避免两处口径分叉。
   const allowed = buildAllowlist(plan)
-  const allowedSet = new Set(allowed)
   const denied = Array.isArray(plan === null ? undefined : plan.deniedTools)
     ? plan.deniedTools.slice()
     : DEFAULT_DENIED_TOOLS.slice()
@@ -342,15 +342,12 @@ export function buildPermissionOptions(plan, options) {
   const decisions = []
 
   const canUseTool = async (toolName, input) => {
-    if (allowedSet.has(toolName) === false) {
+    // 闸门交给 SDK：全名与裸名都认，拒绝理由可操作（默认拒绝 + 该找 CEP 改 Profile）。
+    // 宿主不再自己拼拒绝文案——文案里写错责任方，比没有文案更贵。
+    const verdict = isToolAllowed(plan, toolName)
+    if (verdict.allowed === false) {
       decisions.push({ tool: String(toolName), behavior: 'deny' })
-      return {
-        behavior: 'deny',
-        message:
-          '工具 ' + String(toolName) + ' 不在本场景的 Profile 工具清单里，已拒绝。' +
-          '本运行时按只读分析场景配置，默认拒绝宿主自带的 Bash、Read、Write 等工具：' +
-          '需要的数据只能经 Profile 声明的 MCP 工具取回。'
-      }
+      return { behavior: 'deny', message: verdict.reason }
     }
     // DECISIONS D2 的兜底：这个回调里拿不到 MCP 工具的 inputSchema（schema 在握手之后
     // 由传输层持有），因此按已知的声明性键名剔除。这些键是给模型的约束、不是服务端入参，

@@ -50,6 +50,7 @@ CASES_DIR = os.path.join(REPO_ROOT, 'sdk', 'spec', 'cases')
 if PACKAGE_ROOT not in sys.path:
     sys.path.insert(0, PACKAGE_ROOT)
 
+from sdk_py.adapter_helpers import extract_tool_result_text, is_tool_allowed, tool_argument_view  # noqa: E402
 from sdk_py.arguments import filter_arguments, merge_tool_arguments, strip_declarative_keys  # noqa: E402
 from sdk_py.errors import is_plain_object  # noqa: E402
 from sdk_py.ledger import build_ledger_record  # noqa: E402
@@ -98,6 +99,22 @@ def _dispatch_validate_profile(payload, base_profile):
     return {'ok': True}
 
 
+def _dispatch_is_tool_allowed(payload, base_profile):
+    del base_profile
+    return is_tool_allowed(payload.get('plan'), payload.get('toolName'))
+
+
+def _dispatch_tool_argument_view(payload, base_profile):
+    del base_profile
+    return tool_argument_view(payload.get('plan'), payload.get('toolName'))
+
+
+def _dispatch_extract_tool_result_text(payload, base_profile):
+    """取文本的分派包成 {text}：这样 expect 能直接写「取到的是哪段文本」。"""
+    del base_profile
+    return {'text': extract_tool_result_text(payload.get('value'))}
+
+
 # target 到调用方式的映射。每个分派器接收 (input, baseProfile) 并返回实现输出。
 TARGETS = {
     'buildMountPlan': _dispatch_build_mount_plan,
@@ -107,6 +124,9 @@ TARGETS = {
     'buildAllowlist': _dispatch_build_allowlist,
     'buildLedgerRecord': _dispatch_build_ledger_record,
     'validateProfile': _dispatch_validate_profile,
+    'isToolAllowed': _dispatch_is_tool_allowed,
+    'toolArgumentView': _dispatch_tool_argument_view,
+    'extractToolResultText': _dispatch_extract_tool_result_text,
 }
 
 

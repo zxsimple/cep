@@ -35,6 +35,34 @@ STRUCTURAL_FIELDS = (
 # 允许出现的实体读取（文件名 → 读取的键）。
 ALLOWED_DOCUMENT_READS = {'ledger.py': ('tools',)}
 
+# 三个适配器助手的本地实现特征：函数定义名一律不许出现。
+# 这三块（白名单闸门、默认参数视图、块列表取文本）已经收进 sdk-py，
+# 留在适配器里就是第二套实现；写错的表现分别是「默认参数没生效」与「取到 0 长度文本」。
+LOCAL_HELPER_DEFINITIONS = (
+    'def plan_tool_view',
+    'def text_of_blocks',
+    'def chunk_text',
+    'def tool_result_text',
+)
+
+# 本地实现的其余特征：直接读接入计划的默认参数表，或自己遍历块列表挑 text 块。
+# 只认代码写法，不认注释里提到的字段名——解释「为什么不再读它」的注释必须留着。
+LOCAL_HELPER_IDIOMS = (
+    "get('toolArguments')",
+    "['toolArguments']",
+    '["toolArguments"]',
+    "'type') != 'text'",
+    '"type") != "text"',
+)
+
+# 三个 SDK 助手必须各自有调用点：删掉调用会让「不自带实现」变成「两边都没有」。
+SDK_CALL_SITES = {
+    'mcp_mount.py': ('sdk.is_tool_allowed',),
+    'arguments.py': ('sdk.tool_argument_view',),
+    'results.py': ('sdk.extract_tool_result_text',),
+    'runtime.py': ('sdk.tool_argument_view', 'sdk.extract_tool_result_text'),
+}
+
 
 def source_files():
     """包内全部 Python 源文件。"""
@@ -95,3 +123,31 @@ def test_code_files_carry_no_backticks():
         if '\u0060' in read(path):
             offenders.append(os.path.basename(path))
     assert offenders == []
+
+
+def test_no_local_adapter_helper_implementations():
+    """
+    三个适配器助手只许有 SDK 一份实现。
+
+    白名单闸门、默认参数视图、块列表取文本都是宿主无关的消费逻辑：三套适配器各写过
+    一遍、各踩过一次 content 数组的坑，所以收进了 sdk-py。这里用 grep 钉住「不许留两套」——
+    人工检查会漏、会忘记跑，写成测试才会在 CI 里红。
+    """
+    offenders = []
+    for path in source_files():
+        text = read(path)
+        for marker in LOCAL_HELPER_DEFINITIONS + LOCAL_HELPER_IDIOMS:
+            if marker in text:
+                offenders.append(os.path.basename(path) + ' ' + marker)
+    assert offenders == [], '适配器里出现了本地的适配器助手实现：' + '；'.join(offenders)
+
+
+def test_adapter_helpers_are_wired_to_the_sdk():
+    """本包既不自带实现，就必须真的调用 SDK：否则不是「删除重复」而是「丢失能力」。"""
+    missing = []
+    for name, markers in SDK_CALL_SITES.items():
+        text = read(os.path.join(PACKAGE_DIR, name))
+        for marker in markers:
+            if marker not in text:
+                missing.append(name + ' 没有调用 ' + marker)
+    assert missing == [], '适配器助手的调用点缺失：' + '；'.join(missing)
