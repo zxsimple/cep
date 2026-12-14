@@ -1,0 +1,221 @@
+{
+  "budget": {
+    "degrade_order": [
+      "optional_memory",
+      "important_case_summary"
+    ],
+    "max_input": 12000,
+    "output_reserve": 3000
+  },
+  "compiled_at": "2026-12-14T15:44:47+08:00",
+  "debug_fetch_endpoint": null,
+  "fail_closed": {
+    "on_critical_missing": true,
+    "on_measure_conflict": "fail_closed"
+  },
+  "intent_rules": [
+    {
+      "entities": [
+        "华南区域",
+        "转运中心",
+        "干线"
+      ],
+      "keywords": [
+        "时效",
+        "转运",
+        "延误",
+        "滞留",
+        "华南"
+      ],
+      "profile": "timeliness-analysis",
+      "rule_id": "rule_f923da3d3ce51e7f",
+      "score": 0.95
+    }
+  ],
+  "policy": {
+    "authorization": "required",
+    "criticality_on_missing": "fail_closed",
+    "require_provenance": true,
+    "sensitivity": "inherit_source",
+    "untrusted_content_as_instruction": false
+  },
+  "profile_name": "timeliness-analysis",
+  "providers": [
+    {
+      "acl_mode": "provider_side",
+      "authority": "authoritative",
+      "channel": "mcp",
+      "channel_config": {
+        "args": [
+          "mcp-server/src/server.js"
+        ],
+        "command": "node",
+        "root_hint": "cep",
+        "transport": "stdio"
+      },
+      "provider_id": "metric_platform",
+      "purposes": [
+        "metric_definitions"
+      ]
+    },
+    {
+      "acl_mode": "provider_side",
+      "authority": "authoritative",
+      "channel": "mcp",
+      "channel_config": {
+        "args": [
+          "mcp-server/src/server.js"
+        ],
+        "command": "node",
+        "root_hint": "cep",
+        "transport": "stdio"
+      },
+      "provider_id": "ontology",
+      "purposes": [
+        "business_semantics"
+      ]
+    },
+    {
+      "acl_mode": "provider_side",
+      "authority": "official",
+      "channel": "skill",
+      "channel_config": {
+        "name": "cep-timeliness-analysis",
+        "path": "skills/cep-timeliness-analysis/SKILL.md",
+        "root_hint": "cep"
+      },
+      "provider_id": "openviking",
+      "purposes": [
+        "relevant_memory"
+      ]
+    },
+    {
+      "acl_mode": "provider_side",
+      "authority": "official",
+      "channel": "mcp",
+      "channel_config": {
+        "args": [
+          "mcp-server/src/server.js"
+        ],
+        "command": "node",
+        "root_hint": "cep",
+        "transport": "stdio"
+      },
+      "provider_id": "rag",
+      "purposes": [
+        "historical_cases_and_sop"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "spec_hash": "sha256:c94c27dbcbd7b116eb385af2588e29ba5f3509e4bae304d8f2f0d0a736d21a04",
+  "spec_version": "1.0.0",
+  "stable_sections": [
+    {
+      "content": "你是时效分析助手。回答必须带来源 URI；证据与假设必须分开；不得编造未在上下文中出现的事实。\n",
+      "section": "role_and_constraints",
+      "source": "prompt://cep/stable/role_and_constraints"
+    }
+  ],
+  "tools": [
+    {
+      "argument_defaults": {},
+      "authz": {
+        "readonly": true,
+        "scope": "metric:read:sc"
+      },
+      "channel": "mcp",
+      "channel_config": {
+        "args": [
+          "mcp-server/src/server.js"
+        ],
+        "command": "node",
+        "root_hint": "cep",
+        "transport": "stdio"
+      },
+      "constraints": {
+        "definition_version": "v2.3",
+        "measure": "转运时效",
+        "measures": [
+          {
+            "definition_version": "v2.3",
+            "measure": "转运时效",
+            "valid_from": "2026-11-01"
+          }
+        ],
+        "require_source_uri": true,
+        "valid_from": "2026-11-01"
+      },
+      "description": "查询指标管理平台权威指标定义与数值",
+      "kind": "mcp",
+      "name": "query_metric"
+    },
+    {
+      "argument_defaults": {
+        "domain": "logistics/sc"
+      },
+      "authz": {
+        "readonly": true,
+        "scope": "ontology:read:logistics"
+      },
+      "channel": "mcp",
+      "channel_config": {
+        "args": [
+          "mcp-server/src/server.js"
+        ],
+        "command": "node",
+        "root_hint": "cep",
+        "transport": "stdio"
+      },
+      "constraints": {
+        "measures": [
+          {
+            "definition_version": "v2.3",
+            "measure": "转运时效",
+            "valid_from": "2026-11-01"
+          }
+        ]
+      },
+      "description": "查询业务实体与关系",
+      "kind": "mcp",
+      "name": "query_ontology"
+    },
+    {
+      "argument_defaults": {
+        "query": "{task}"
+      },
+      "authz": {
+        "readonly": true,
+        "scope": "rag:read:kb"
+      },
+      "channel": "mcp",
+      "channel_config": {
+        "args": [
+          "mcp-server/src/server.js"
+        ],
+        "command": "node",
+        "root_hint": "cep",
+        "transport": "stdio"
+      },
+      "constraints": {
+        "max_results": 5,
+        "measures": [
+          {
+            "definition_version": "v2.3",
+            "measure": "转运时效",
+            "valid_from": "2026-11-01"
+          }
+        ],
+        "require_source_uri": true
+      },
+      "description": "检索 KM/RAG 的 SOP 与历史案例",
+      "kind": "mcp",
+      "name": "search_kb"
+    }
+  ],
+  "ttl_seconds": 300,
+  "turn_template": {
+    "content": "本次任务为业务人员提出的时效分析请求，请基于可获得的权威口径与业务知识作答。\n",
+    "section": "task_context"
+  }
+}

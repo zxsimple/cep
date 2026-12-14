@@ -165,7 +165,30 @@ jobs:
       # 情况，差分覆盖没写下来的。
       - name: 跨语言差分（TS 与 Python）
         working-directory: .
+        # 用仓库内的 Profile 快照，不连服务：这一步检验的是「两个实现是否等价」，
+        # 与 Profile 是新编译的还是快照的无关。让它依赖活服务，等于让网络抖动
+        # 决定流水线颜色。（要对真实服务做差分，本地跑 make sdk-diff-live。）
         run: make sdk-diff
+
+      # 起一个真实的 CEP 服务。此前 AgentScope 的宿主接线测试在 CI 里全部跳过
+      # （探不到 8010 就 skip），等于这一步从来没在 CI 里真正验过——跳过的绿比红更危险。
+      # 客户端测试自己找空闲端口，不会与这个 8010 冲突。
+      - name: 启动 CEP 服务
+        working-directory: service
+        run: |
+          ./.venv/bin/python -m uvicorn "cep.api.app:create_app" --factory \
+            --port 8010 --host 127.0.0.1 >/tmp/cep-server.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -sf -m 2 http://127.0.0.1:8010/healthz >/dev/null 2>&1; then
+              echo "CEP 已就绪"
+              curl -s http://127.0.0.1:8010/healthz
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::CEP 服务 30 秒内未就绪"
+          tail -30 /tmp/cep-server.log
+          exit 1
 
       # 第三个宿主。装 agentscope 只为跑适配器测试；它体积不小，但这是
       # 「中间表示真的宿主无关」的验收，不能只在本地验证。

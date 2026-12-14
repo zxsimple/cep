@@ -32,7 +32,7 @@ CEP_CLI := ELECTRON_RUN_AS_NODE=1 "$(DSH_RUNTIME_BIN)" "$(DSH_RUNTIME_LIB)/lib/b
 	client-install client-gen client-check client-test client-verify \
 	runtime-install runtime-dump runtime-check runtime-smoke runtime-test runtime-verify \
 	claude-install claude-test claude-demo claude-verify \
-	sdk-test sdk-cases sdk-verify sdk-py-test sdk-py-cases sdk-diff sdk-py-verify \
+	sdk-test sdk-cases sdk-verify sdk-py-test sdk-py-cases sdk-diff sdk-diff-live sdk-py-verify \
 	agentscope-test agentscope-demo
 	cepctl cli-test mcp-test bench
 
@@ -288,7 +288,19 @@ sdk-py-cases: ## 跑 Python 侧契约用例（与 TS 同一批，含用例数守
 sdk-py-test: ## 跑 Python 侧 IO 测试（pytest）
 	@cd "$(SDKPY)" && $(PY) -m pytest tests
 
-sdk-diff: ## 差分测试：TS 与 Python 两侧的规范化 JSON 必须逐字节相同
+# 差分测试默认用仓库内的 Profile 快照，不连服务。
+#
+# 为什么不用在线拉取：CI 里没有 CEP 服务，而「两侧算出的摘要是否相同」这件事
+# 与 Profile 是新编译的还是快照的无关——它检验的是两个实现，不是服务。
+# 让 CI 依赖一个活服务，结果就是网络抖一下流水线红一片，而红的理由与代码无关。
+#
+# 想对当前服务真实的 Profile 做差分，用 sdk-diff-live（本地跑）。
+SDK_PROFILE_FIXTURE := $(CURDIR)/sdk/spec/fixtures/profile-timeliness.json
+
+sdk-diff: ## 差分测试：TS 与 Python 两侧的规范化 JSON 必须逐字节相同（用快照 Profile）
+	@cd "$(SDKPY)" && $(PY) scripts/diff_against_ts.py --profile-file "$(SDK_PROFILE_FIXTURE)"
+
+sdk-diff-live: ## 差分测试（对当前运行中的 CEP 真实 Profile，需先 make api）
 	@cd "$(SDKPY)" && $(PY) scripts/diff_against_ts.py
 
 sdk-py-verify: ## Python 侧完整校验（契约用例 + IO 测试 + 差分）
