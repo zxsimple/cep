@@ -321,6 +321,12 @@ sdk-py-verify: ## Python 侧完整校验（契约用例 + IO 测试 + 差分）
 AS_MIN_TESTS ?= 77
 
 agentscope-test: ## 跑 AgentScope 适配器测试（pytest，含用例数守卫）
+	@$(AS_PYTHON) -c "import pytest" 2>/dev/null || { \
+		echo "解释器 $(AS_PYTHON) 里没有 pytest。"; \
+		echo "这不是测试失败，是环境没装全：AS_PYTHON 要指向一个同时装了 pytest 与 agentscope 的解释器。"; \
+		echo "本地：make AS_PYTHON=/path/to/venv/bin/python agentscope-test"; \
+		echo "或无参数跑（脚本会默认用 service/.venv，那里有 pytest 但没有 agentscope）。"; \
+		exit 1; }
 	@cd "$(CURDIR)/runtime/agentscope" && out=$$($(AS_PYTHON) -m pytest 2>&1); code=$$?; \
 	echo "$$out" | tail -6; \
 	if [ "$$code" -ne 0 ]; then exit $$code; fi; \

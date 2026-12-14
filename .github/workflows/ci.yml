@@ -195,7 +195,11 @@ jobs:
       - name: 安装 AgentScope
         run: |
           python -m pip install --upgrade pip
-          python -m pip install agentscope
+          # 版本与 runtime/agentscope/pyproject.toml 的约束对齐：这个包对 2.0.x 的
+          # 接口有依赖，装到新的大版本会让宿主接线代码莫名失败，而报错在很远的地方。
+          # pytest 必须一起装：AS_PYTHON 指向的就是这个解释器，它默认没有 pytest，
+          # 装配测试会因为「找不到 pytest」而失败——那是环境缺件，不是测试失败。
+          python -m pip install "agentscope==2.0.13" pytest
 
       - name: AgentScope 适配器测试
         working-directory: .
@@ -206,12 +210,12 @@ jobs:
       # 而不是靠人记得。
       - name: 说明跳过的目标
         run: |
-          cat <<'NOTE'
-          以下两个目标需要本机安装 DSH 桌面应用（Electron），CI 无法运行：
-            make runtime-check   装配断言
-            make runtime-smoke   真内核握手
-          这两条的验证在本地完成，最近一次结果见仓库 README 的「验收」一节。
-          NOTE
+          echo "以下两个目标需要本机安装 DSH 桌面应用（Electron），CI 无法运行："
+          echo "  make runtime-check   装配断言"
+          echo "  make runtime-smoke   真内核握手"
+          echo "这两条的验证在本地完成，最近一次结果见仓库 README 的「验收」一节。"
+          echo "以下 6 条 AgentScope 宿主接线测试在无 node 或 CEP 不可达时会 skip；"
+          echo "本工作流已启动 CEP 且 node 在 PATH，因此它们应当全部真正执行。" 
 
       # ---- 失败现场 ----
       # 测试失败时把账本与评测产物传上去，否则只剩一行断言信息，无法复盘。
