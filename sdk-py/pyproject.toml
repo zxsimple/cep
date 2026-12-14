@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cep-sdk"
+version = "0.1.0"
+description = "CEP 核心契约的 Python 实现：Profile 拉取、接入计划编译、参数合并与过滤、台账落账、解耦自检，以及通道执行器。"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "UNLICENSED" }
+# 只依赖 pyyaml：它用于解析 SKILL.md 的 YAML frontmatter。
+# HTTP 与 JSON-RPC 一律走标准库（urllib 与 subprocess），不引 requests 与 httpx：
+# 宿主装不上依赖时的失败形态是整个场景起不来，而 SDK 的设计前提是「一个目录就能挂」。
+dependencies = ["pyyaml>=6"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["sdk_py", "sdk_py.channels"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q"

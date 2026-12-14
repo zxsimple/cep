@@ -1,0 +1,10 @@
+# 本包的运行时产物：账本与 Profile 缓存都写在这里，不进版本库。
+.cep-runtime/
+
+# 测试留下的临时目录与假根。
+tests/.tmp-home/
+tests/.fake-root/
+
+__pycache__/
+*.pyc
+.pytest_cache/

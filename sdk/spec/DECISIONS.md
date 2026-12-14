@@ -120,16 +120,48 @@
 
 ---
 
-## 待 S2 验证的分歧
+## S2 前置验证结果（2026-12-14 实测，AgentScope 2.0.13）
 
-以下项目前只在两个 JS 宿主上验证过，Python 侧是否有同样语义未知：
+三项已验证、一项待补，逐条给实测结论。
 
-| 项 | 要验证什么 |
+### 一、官方文档与真实安装的接口不一致（重要）
+
+文档站（Stable v1.0）写的是 `agentscope.mcp.StdIOStatefulClient` / `HttpStatefulClient` / `HttpStatelessClient`，PyPI 上的 **2.0.13 里没有这些类**，`import` 直接失败。
+
+真实的导出只有三个：`MCPClient`、`StdioMCPConfig`、`HttpMCPConfig`。全部是 pydantic 模型。
+
+    StdioMCPConfig(type='stdio_mcp', command, args, env, cwd, encoding_error_handler)
+    MCPClient(name='...', is_stateful=True, mcp_config=<config>)
+
+`MCPClient` 的字段是 `name` / `is_stateful` / `mcp_config`，不是 `configs`。传错会得到三条 pydantic 校验错误。
+
+**教训**：S2 计划里写「文档核实过，可行」是必要的但不够。真实 API 与文档差了一整代，说明这类第三方框架必须起真环境验证，不能读文档就动手。
+
+### 二、握手成功，且工具命名与我们完全一致
+
+真起 `mcp-server` 让 AgentScope 连，`notifications/initialized` 握手完成，`list_tools()` 返回三个工具，名字是：
+
+    mcp__metric_platform__query_metric
+    mcp__metric_platform__query_ontology
+    mcp__metric_platform__search_kb
+
+**这正好是 `MountPlan.allowedTools` 的命名约定**。换言之 AgentScope 侧的白名单可以直接用我们算出来的那份，不需要再翻译一次。这是第三个宿主上「中间表示确实中立」的第一个正面证据。
+
+### 三、工具调用与结果形态
+
+`client.get_tool()` 要传**不带前缀的裸名**（`query_metric`），与 `list_tools()` 返回的带前缀名不一致——这个不对称是个坑，Python 适配器里必须注意。
+
+调用返回 `ToolChunk`，字段 `content` / `state` / `is_last` / `metadata` / `id`。`content` 是**列表**，每项形如 `type='text' text='...'`。
+
+**证实了此前那个坑**：只按字符串取 `content` 会得到 0 长度。上次在 Claude SDK 上踩过一次（`tool_result` 显示长度=0 但数据在），Python 侧形态相同。取文本必须遍历列表、只取 `type=='text'` 项的 `text`。
+
+### 四、尚未验证
+
+| 项 | 状态 |
 | --- | --- |
-| MCP 协议版本 | AgentScope 的 `StdIOStatefulClient` 与我们 `mcp-server` 的协议版本能否协商成功 |
-| 工具结果形态 | `tool_result.content` 是数组还是字符串（本项目踩过：只按字符串取长度会显示成 0） |
-| Skill 正文注入 | Python 宿主是否也接受「注入到 system prompt」这种形态 |
-| 账本时间戳 | Python 的微秒精度与 JS 是否一致 |
+| Skill 正文注入到 system prompt | AgentScope 是 prompt formatter 模型，注入点与 DSH/Claude 都不同，待适配时验证 |
+| 账本微秒精度 | Python `datetime` 支持微秒，但格式化时要与 TS 的「零毫秒不写小数」规则一致，待差分测试 |
+| 协议版本协商 | 已握手成功，未打印协商到的版本号，待补 |
 
 ---
 

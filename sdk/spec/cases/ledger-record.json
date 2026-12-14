@@ -1037,6 +1037,164 @@
         "hash": "sha256:34238f9920ac1aea5865efe2e193e3f1a0b4e5ee135860861ad6e00b293d97f4",
         "ts": "2026-12-08T18:42:00+08:00"
       }
+    },
+    {
+      "id": "canonical-key-order-utf16-asc",
+      "description": "键排序必须按 UTF-16 码元。这条用两个键锁住排序结果：U+FFFD 与 U+1F600 在码点序里是 FFFD < 1F600，在 UTF-16 码元序里相反（1F600 的代理对首码元 D83D < FFFD）。若 Python 侧用 sorted() 默认码点序，算出的 hash 会与本条不同。hash 是跨语言等价的判据，不是某个实现的巧合。",
+      "input": {
+        "manifestId": "manifest_01M9J6H90EZH9Y0NX3V78TDJPZ",
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-canary@sf",
+        "bundleId": "bundle_01M9J6H90EZH9Y0NX3V78TDJPZ",
+        "profile": {
+          "profileName": "timeliness-analysis",
+          "specVersion": "1.0.0",
+          "specHash": "sha256:aa",
+          "budget": {
+            "max_input": 1000,
+            "output_reserve": 200
+          }
+        },
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "转运时效",
+            "constraints": {},
+            "authz": {
+              "scope": "metric:read:sc"
+            }
+          }
+        ],
+        "turns": [],
+        "usage": {
+          "input": 0,
+          "output": 0
+        },
+        "outcome": "success",
+        "dropped": [],
+        "conflicts": [],
+        "error": null,
+        "latency": {
+          "resolve_ms": 1,
+          "assembly_ms": 1,
+          "total_ms": 2
+        },
+        "runtimeLabel": "sdk",
+        "nowMs": 1796553720000,
+        "decisions": {
+          "�": 1,
+          "😀": 2
+        }
+      },
+      "expect": {
+        "hash": "sha256:638e036760258cf7781c21a53b31788bb0298d2185b3a6664a3737494575ec49",
+        "outcome": "success"
+      }
+    },
+    {
+      "id": "canonical-key-order-utf16-desc-insertion",
+      "description": "与上一条内容完全相同，只是键的插入顺序反过来，hash 必须一样。这条证明排序真的发生了：若实现保留插入顺序，两条会算出两个 hash。两条用例锁同一个 hash 值，是这个契约最省事的表达方式。",
+      "input": {
+        "manifestId": "manifest_01M9J6H90EZH9Y0NX3V78TDJPZ",
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-canary@sf",
+        "bundleId": "bundle_01M9J6H90EZH9Y0NX3V78TDJPZ",
+        "profile": {
+          "profileName": "timeliness-analysis",
+          "specVersion": "1.0.0",
+          "specHash": "sha256:aa",
+          "budget": {
+            "max_input": 1000,
+            "output_reserve": 200
+          }
+        },
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "转运时效",
+            "constraints": {},
+            "authz": {
+              "scope": "metric:read:sc"
+            }
+          }
+        ],
+        "turns": [],
+        "usage": {
+          "input": 0,
+          "output": 0
+        },
+        "outcome": "success",
+        "dropped": [],
+        "conflicts": [],
+        "error": null,
+        "latency": {
+          "resolve_ms": 1,
+          "assembly_ms": 1,
+          "total_ms": 2
+        },
+        "runtimeLabel": "sdk",
+        "nowMs": 1796553720000,
+        "decisions": {
+          "😀": 2,
+          "�": 1
+        }
+      },
+      "expect": {
+        "hash": "sha256:638e036760258cf7781c21a53b31788bb0298d2185b3a6664a3737494575ec49",
+        "outcome": "success"
+      }
+    },
+    {
+      "id": "canonical-non-ascii-passthrough",
+      "description": "非 ASCII 必须原样输出，不能转成 \\uXXXX 转义。中文在 Profile、工具名、口径里到处都是，两侧只要一侧开了 ensure_ascii，摘要就对不上，而且看字符串内容完全一样、极难发现。",
+      "input": {
+        "manifestId": "manifest_01M9J6H90EZH9Y0NX3V78TDJPZ",
+        "scene": "timeliness-analysis",
+        "principal": "sub:u-canary@sf",
+        "bundleId": "bundle_01M9J6H90EZH9Y0NX3V78TDJPZ",
+        "profile": {
+          "profileName": "timeliness-analysis",
+          "specVersion": "1.0.0",
+          "specHash": "sha256:aa",
+          "budget": {
+            "max_input": 1000,
+            "output_reserve": 200
+          }
+        },
+        "resolvedBy": "intent_rules",
+        "tools": [
+          {
+            "name": "转运时效",
+            "constraints": {},
+            "authz": {
+              "scope": "metric:read:sc"
+            }
+          }
+        ],
+        "turns": [],
+        "usage": {
+          "input": 0,
+          "output": 0
+        },
+        "outcome": "success",
+        "dropped": [],
+        "conflicts": [],
+        "error": null,
+        "latency": {
+          "resolve_ms": 1,
+          "assembly_ms": 1,
+          "total_ms": 2
+        },
+        "runtimeLabel": "sdk",
+        "nowMs": 1796553720000,
+        "decisions": {
+          "note": "中文"
+        }
+      },
+      "expect": {
+        "hash": "sha256:b46998ccc03e72ee48adc27b3e8a84f622b9e0a5cab1959c822b60b58c4052b1",
+        "outcome": "success"
+      }
     }
   ]
 }

@@ -150,9 +150,33 @@ jobs:
 
       # SDK 是宿主无关层，两个 Runtime 的改造依赖它先绿。
       # 单列一步：契约用例失败时一眼能看出是契约漂移，而不是 Runtime 出了问题。
-      - name: CEP SDK
+      - name: CEP SDK (TypeScript)
         working-directory: .
         run: make sdk-verify
+
+      # Python 侧跑同一批契约用例。单列一步的理由与上面相同：契约在两种语言里
+      # 必须给出同一份结果，分开才能一眼看出是哪一侧漂移了。
+      - name: CEP SDK (Python)
+        working-directory: .
+        run: make sdk-py-verify
+
+      # 差分测试是「两个实现等价」唯一的硬证据：同一批随机语料在两侧算出的
+      # 规范化 JSON 必须逐字节相同。它比各自跑用例更严——用例只覆盖写下来的
+      # 情况，差分覆盖没写下来的。
+      - name: 跨语言差分（TS 与 Python）
+        working-directory: .
+        run: make sdk-diff
+
+      # 第三个宿主。装 agentscope 只为跑适配器测试；它体积不小，但这是
+      # 「中间表示真的宿主无关」的验收，不能只在本地验证。
+      - name: 安装 AgentScope
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install agentscope
+
+      - name: AgentScope 适配器测试
+        working-directory: .
+        run: make AS_PYTHON=python agentscope-test
 
       # ---- 无法在 CI 运行的部分 ----
       # 写成 step 而不是注释：让「跳过了什么」出现在每一次运行的日志里，

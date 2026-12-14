@@ -32,7 +32,8 @@ CEP_CLI := ELECTRON_RUN_AS_NODE=1 "$(DSH_RUNTIME_BIN)" "$(DSH_RUNTIME_LIB)/lib/b
 	client-install client-gen client-check client-test client-verify \
 	runtime-install runtime-dump runtime-check runtime-smoke runtime-test runtime-verify \
 	claude-install claude-test claude-demo claude-verify \
-	sdk-test sdk-cases sdk-verify \
+	sdk-test sdk-cases sdk-verify sdk-py-test sdk-py-cases sdk-diff sdk-py-verify \
+	agentscope-test agentscope-demo
 	cepctl cli-test mcp-test bench
 
 help: ## 列出所有可用命令
@@ -259,12 +260,53 @@ sdk-test: ## 跑 SDK 的 IO 测试（node:test，含用例数守卫）
 		echo "SDK 用例数 $$count 低于下限 $(SDK_MIN_TESTS)，疑似测试文件未被发现"; exit 1; fi; \
 	echo "SDK IO 测试通过：$$count 条"
 
-sdk-verify: ## SDK 完整校验（契约用例 + IO 测试）
+sdk-verify: ## SDK 完整校验（TS 契约用例 + IO 测试）
 	@echo "== 1/2 契约用例 =="
 	@$(MAKE) --no-print-directory sdk-cases
 	@echo ""
 	@echo "== 2/2 IO 测试 =="
 	@$(MAKE) --no-print-directory sdk-test
+
+# ---- SDK 的 Python 实现 --------------------------------------------------
+# 与 TS 版跑同一批契约用例；差分测试才是「两个实现等价」的硬证据。
+# Python 实现放在独立 venv 之外也行，但必须能 import sdk_py 与 pyyaml。
+SDKPY := $(CURDIR)/sdk-py
+AS_VENV ?= $(CURDIR)/runtime-agentscope/.venv
+# 能 import agentscope 的解释器。CI 里由 setup-python 装到系统解释器，
+# 本地可以指向一个装了 agentscope 的 venv。
+AS_PYTHON ?= $(if $(wildcard $(AS_VENV)/bin/python),$(AS_VENV)/bin/python,$(PY))
+
+sdk-py-cases: ## 跑 Python 侧契约用例（与 TS 同一批，含用例数守卫）
+	@cd "$(SDKPY)" && out=$$($(PY) scripts/run_cases.py 2>&1); code=$$?; \
+	echo "$$out"; \
+	if [ "$$code" -ne 0 ]; then exit $$code; fi; \
+	count=$$(echo "$$out" | sed -n 's/^总计：通过 \([0-9]*\)，失败.*/\1/p'); \
+	if [ -z "$$count" ] || [ "$$count" -lt "$(SDK_MIN_CASES)" ]; then \
+		echo "Python 侧契约用例数 $$count 低于下限 $(SDK_MIN_CASES)"; exit 1; fi; \
+	echo "Python 契约用例通过：$$count 条（下限 $(SDK_MIN_CASES)）"
+
+sdk-py-test: ## 跑 Python 侧 IO 测试（pytest）
+	@cd "$(SDKPY)" && $(PY) -m pytest tests -q
+
+sdk-diff: ## 差分测试：TS 与 Python 两侧的规范化 JSON 必须逐字节相同
+	@cd "$(SDKPY)" && $(PY) scripts/diff_against_ts.py
+
+sdk-py-verify: ## Python 侧完整校验（契约用例 + IO 测试 + 差分）
+	@echo "== 1/3 Python 契约用例 =="
+	@$(MAKE) --no-print-directory sdk-py-cases
+	@echo ""
+	@echo "== 2/3 Python IO 测试 =="
+	@$(MAKE) --no-print-directory sdk-py-test
+	@echo ""
+	@echo "== 3/3 跨语言差分 =="
+	@$(MAKE) --no-print-directory sdk-diff
+
+# ---- 第三个宿主：AgentScope ----------------------------------------------
+agentscope-test: ## 跑 AgentScope 适配器测试（pytest，需要能 import agentscope）
+	@cd "$(CURDIR)/runtime-agentscope" && $(AS_PYTHON) -m pytest -q
+
+agentscope-demo: ## 跑 AgentScope 端到端演示（不需要 LLM 凭据）
+	@cd "$(CURDIR)/runtime-agentscope" && $(AS_PYTHON) scripts/demo.py
 
 
 #         make cepctl CEPCTL_ARGS="health"
