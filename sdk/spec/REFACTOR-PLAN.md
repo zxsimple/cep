@@ -286,7 +286,7 @@
 
 | 步 | 阶段 | 改哪个文件 | 具体动作 | 改完怎么验证 | 失败怎么回退 |
 | --- | --- | --- | --- | --- | --- |
-| 0 | 前置 | 无 | 1) 四个基线全跑一遍并记下计数；2) 确认 sdk-ts 可被解析：`node -e "import('./sdk/ts/src/index.js')"`；3) 逐条核对附录 A 的符号是否已存在 | 四条命令全绿 + import 成功 | 不涉及改动。sdk-ts 未就绪 → 只能做第 1、2 步，其余等 SDK |
+| 0 | 前置 | 无 | 1) 四个基线全跑一遍并记下计数；2) 确认 sdk-ts 可被解析：`node -e "import('./sdk/cep-sdk-ts/index.js')"`；3) 逐条核对附录 A 的符号是否已存在 | 四条命令全绿 + import 成功 | 不涉及改动。sdk-ts 未就绪 → 只能做第 1、2 步，其余等 SDK |
 | 1 | DSH | 新增 `runtime/src/roots.js`；改 `channels/mcp.js:62`、`channels/cli.js:36`、`channels/skill.js:39` 三处 `ROOT_HINTS` 改为 import | 三份重复常量合成一份，路径从模块位置推导 | `make runtime-test`（113） | `rm runtime/src/roots.js` + `git restore -- runtime/src/channels` |
 | 2 | DSH | `channels/mcp.js:195/232-235`、`channels/cli.js:289`、`index.js`（构造 `providerEnv`） | **先做行为、后做结构**：A1（env 最小集，PATH/HOME/CEP_BASE_URL 由适配器注入）+ A2（args 形态锚定，`root_hint` 缺失不锚定） | `make runtime-test`（113）+ 手工：`make runtime-smoke`；跑完后用 `pgrep -f fake-mcp` 确认无残留 | `git restore -- runtime/src` |
 | 3 | DSH | 新增 `runtime/src/sdk.js` | 只加文件，不改调用点：集中 import、错误类映射表、`sdk()` 单例。**此步不产生任何行为变化** | `make runtime-test`（113） | `rm runtime/src/sdk.js` |
@@ -319,7 +319,7 @@
 | R7 | **无 `root_hint` 的相对参数从「锚定」改成「靠 cwd 兜底」，换宿主 cwd 就炸** | 测试里 DSH 的 `cwd` 恰好是代码根，所以绿；一旦宿主用别的 cwd 起进程，症状是「MCP server 连上了但工具全空」或「脚本不存在」 | 第 2 步后：`channels.test.mjs:1088`（用例 26）必须绿；再手工把 `cwd` 改成 `/tmp` 跑一次同一用例，应**失败**（证明它真的依赖 cwd），据此在改造记录里写明「无 root_hint 的相对路径不再安全」 |
 | R8 | **稳定段 / Skill 段顺序漂移（多 Skill 时）** | `spec-switch.test.mjs:787` 只校验「额外段必须带 `context:skill:` 前缀」，**不校验多 Skill 之间的顺序**；`injectSkills` 按 `providers[]` 声明序，`plan.skills` 按 `providerKey` 字典序，两序不同就会静默换位 | 构造含两个 Skill Provider 的 Profile（名字故意让字典序与声明序相反），断言注册顺序；记录两种顺序的差异，决定是否需要 SDK 保留声明序 |
 
-## 附录 A：SDK 侧必须补齐的导出（与 sdk/ts 的接口契约）
+## 附录 A：SDK 侧必须补齐的导出（与 sdk/cep-sdk-ts 的接口契约）
 
 两个 Runtime 的门面靠这些符号才可能「只减不破」。
 

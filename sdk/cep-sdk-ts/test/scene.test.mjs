@@ -20,7 +20,7 @@ import {
   resolveScene,
   intentRulesOf,
   SceneUnresolvedError
-} from '../src/index.js'
+} from '../index.js'
 
 /** 一条与线上同形的意图规则（Profile 编译后的原文形态）。 */
 function makeRule() {

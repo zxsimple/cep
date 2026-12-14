@@ -28,8 +28,8 @@ error 带 messageIncludes，或 expect 只有 error 一个键且 error.type 是�
     ctx 的 warnings 数组。harness 负责准备数组并把它读出来参与比对。
 
 用法：
-  python sdk/py/scripts/run_cases.py                跑全部用例
-  python sdk/py/scripts/run_cases.py --group allowlist   只跑某组
+  python sdk/cep-sdk-py/scripts/run_cases.py                跑全部用例
+  python sdk/cep-sdk-py/scripts/run_cases.py --group allowlist   只跑某组
 
 退出码：全过 0；有失败 1；用法或契约文件本身有问题 2。
 
@@ -44,7 +44,7 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PACKAGE_ROOT = os.path.dirname(SCRIPT_DIR)
-# 目录收进 sdk/py 之后多了一层：脚本在 sdk/py/scripts，仓库根要退三级。
+# 目录收进 sdk/py 之后多了一层：脚本在 sdk/cep-sdk-py/scripts，仓库根要退三级。
 REPO_ROOT = os.path.dirname(os.path.dirname(PACKAGE_ROOT))
 CASES_DIR = os.path.join(REPO_ROOT, 'sdk', 'spec', 'cases')
 
@@ -172,7 +172,7 @@ TARGETS = {
 def print_usage():
     """打印用法。"""
     sys.stdout.write(
-        '用法：python sdk/py/scripts/run_cases.py [--group <组名>]\n'
+        '用法：python sdk/cep-sdk-py/scripts/run_cases.py [--group <组名>]\n'
         '  --group <组名>  只跑某一组（组名取用例文件顶层的 group 字段，或文件名不带扩展名）\n'
     )
 

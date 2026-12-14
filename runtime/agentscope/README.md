@@ -1,4 +1,4 @@
-# runtime-agentscope：第三个宿主适配器（AgentScope 2.0.13 / sdk-py）
+# runtime-agentscope：第三个宿主适配器（AgentScope 2.0.13 / cep-sdk-py）
 
 本包是 CEP 的第三个宿主适配器。它存在的目的不是再跑一遍业务，而是回答一个可证伪的问题：
 
@@ -7,7 +7,7 @@
 答案是：**中立到工具名为止，四处没有覆盖**（见文末）。工具名这一条是硬证据——AgentScope
 8 行接线就能把 `MountPlan.allowedTools` 直接用成自己的白名单，一个字符都不用翻译。
 
-- 语言 / 依赖：Python 3.12 + `agentscope==2.0.13` + 同仓 `sdk/py`
+- 语言 / 依赖：Python 3.12 + `agentscope==2.0.13` + 同仓 `sdk/cep-sdk-py`
 - 代码量：**核心 1077 行（非注释 557 行）**，测试 1202 行，演示 228 行
 - Profile 结构字段名出现次数：**0**
 - 直接用到的 Profile 字段：**1 处**（账本要每个工具的 constraints 与 authz，中间表示没带）
@@ -33,11 +33,11 @@ cd <repo> && make api            # 监听 127.0.0.1:8010
 export PATH=<node 目录>:$PATH && node -v
 ```
 
-本包不发布到索引，用 `PYTHONPATH` 引用同仓的 sdk-py；演示与测试脚本自己拼好了路径，
+本包不发布到索引，用 `PYTHONPATH` 引用同仓的 cep-sdk-py；演示与测试脚本自己拼好了路径，
 手工 import 时才需要：
 
 ```bash
-export PYTHONPATH=<repo>/sdk-py:<repo>/runtime-agentscope
+export PYTHONPATH=<repo>/sdk/cep-sdk-py:<repo>/runtime/agentscope
 ```
 
 ## 二、怎么跑
@@ -94,7 +94,7 @@ list_tools：["mcp__metric_platform__query_metric", "mcp__metric_platform__query
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
-| `runtime_agentscope/__init__.py` | 82 | 门面：本包对外的唯一入口，也标出向 sdk-py 与 AgentScope 各要了什么 |
+| `runtime_agentscope/__init__.py` | 82 | 门面：本包对外的唯一入口，也标出向 cep-sdk-py 与 AgentScope 各要了什么 |
 | `runtime_agentscope/paths.py` | 78 | 从自身位置推导代码根、隔离 home、node 可执行文件 |
 | `runtime_agentscope/mount.py` | 123 | 取 Profile → 编译接入计划 → 读 Skill 正文 → 拼 systemPrompt |
 | `runtime_agentscope/mcp_mount.py` | 234 | mcpServers → `StdioMCPConfig` / `HttpMCPConfig`；白名单 → `enable_tools` 与权限规则；工具名拆分；闸门改调 SDK 判定 |
@@ -133,8 +133,8 @@ list_tools：["mcp__metric_platform__query_metric", "mcp__metric_platform__query
 | 中文注释与错误信息 | 520 | 三个宿主同一标准，占比 48%（Claude 34%、DSH 35%） |
 
 **本轮已经把三块宿主无关的逻辑下沉到 SDK**：白名单闸门的判定（`isToolAllowed`）、默认参数
-视图（`toolArgumentView`）、工具结果取文本（`extractToolResultText`）。落点是 sdk/py 的
-`adapter_helpers.py` 与 sdk/ts 的 `adapter-helpers.js`，两侧同一批契约用例（`shared-helpers.json`）
+视图（`toolArgumentView`）、工具结果取文本（`extractToolResultText`）。落点是 sdk/cep-sdk-py 的
+`adapter_helpers.py` 与 sdk/cep-sdk-ts 的 `adapter-helpers.js`，两侧同一批契约用例（`shared-helpers.json`）
 加同一批差分语料。
 
 行的变化很有限：全量 1120 → 1077（-43），非注释 592 → 557（-35）。这是本轮最重要的量化结论：

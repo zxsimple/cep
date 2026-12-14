@@ -12,7 +12,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { isToolAllowed, toolArgumentView, extractToolResultText } from '../src/index.js'
+import { isToolAllowed, toolArgumentView, extractToolResultText } from '../index.js'
 
 /** 一个含全名白名单、拒绝清单与默认参数的最小计划。 */
 function makePlan() {

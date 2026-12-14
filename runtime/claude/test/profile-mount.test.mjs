@@ -26,7 +26,7 @@ import { buildSystemPrompt, composeSystemPrompt } from '../src/system-prompt.js'
 import { CODE_ROOT } from '../src/paths.js'
 // 纯通用行为（接入计划与提示词拼装）现在由 SDK 承担，这里直接引用它做对照：
 // 「宿主拿到的那一份」必须与「SDK 拼出来的那一份」逐字节相同。
-import { buildMountPlan as buildSdkMountPlan } from '../../../sdk/ts/src/index.js'
+import { buildMountPlan as buildSdkMountPlan } from '../../../sdk/cep-sdk-ts/index.js'
 
 /** 造一个临时目录，测试结束后删除。 */
 function makeTempDir() {

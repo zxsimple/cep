@@ -114,8 +114,8 @@ make sdk-diff        # cross-language diff     42 + 240 + 5 + 468 inputs, byte-i
 | [service/](service/) | Python server: Spec validation, scene resolution, semantic routing, context assembly, Providers, Manifest ledger, Profile compiler, HTTP API |
 | [client/](client/) | TypeScript client; its contract is generated from OpenAPI |
 | [sdk/](sdk/) | The contract and its guides: `spec/` holds the language-neutral schema, the 160 cases, the seven rulings and the API document; `README.md` and `ADAPTER_GUIDE.md` are how you consume them |
-| [sdk/ts/](sdk/ts/) | TypeScript implementation: plain ESM, zero runtime dependencies, no build step |
-| [sdk/py/](sdk/py/) | Python implementation of the same contract; depends on `pyyaml` only |
+| [sdk/cep-sdk-ts/](sdk/cep-sdk-ts/) | TypeScript implementation: plain ESM, zero runtime dependencies, no build step |
+| [sdk/cep-sdk-py/](sdk/cep-sdk-py/) | Python implementation of the same contract; depends on `pyyaml` only |
 | [runtime/](runtime/) | Host adapters: the layer that translates a Profile into whatever a given agent host expects |
 | [runtime/dsh/](runtime/dsh/) | DSH host: registers sections, tools and the turn segment through the host's plugin API |
 | [runtime/claude/](runtime/claude/) | Claude Agent SDK host: maps the plan onto `options.mcpServers` and the tool allowlist |

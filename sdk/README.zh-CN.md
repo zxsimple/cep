@@ -101,8 +101,8 @@ MountPlan（宿主无关，13 个字段，schema 在 sdk/spec/mount-plan.schema.
 
 | 目录 | 是什么 | 文件数 | 行数（`wc -l`） |
 | --- | --- | --- | --- |
-| `sdk/ts/` | Node 实现，纯 ESM JavaScript，零运行时依赖，无构建步骤 | 14 源码 / 9 测试 / 1 脚本 | 4615 源码 / 1372 测试 / 498 脚本 |
-| `sdk/py/` | Python 实现，只依赖 `pyyaml` | 15 包 / 11 测试 / 2 脚本 | 4965 包 / 1668 测试 / 1241 脚本 |
+| `sdk/cep-sdk-ts/` | Node 实现，纯 ESM JavaScript，零运行时依赖，无构建步骤 | 15 源码 / 9 测试 / 1 脚本 | 4947 源码 / 1372 测试 / 498 脚本 |
+| `sdk/cep-sdk-py/` | Python 实现，只依赖 `pyyaml` | 15 包 / 11 测试 / 2 脚本 | 4965 包 / 1668 测试 / 1241 脚本 |
 | `sdk/spec/` | 语言无关契约：schema、120 条用例、7 条裁决、API 文档、改造方案、拆分分析 | 4 份 md + 1 份 schema + 10 个用例文件 | 1534 md / 5968 json |
 
 `sdk/ts/` 名字里有 ts，但里面没有 TypeScript：源码是 `.js`，既没有 `tsconfig.json` 也没有编译步骤，这正是它能保持零运行时、零构建依赖的方式。它要求 Node 20 以上（见其 `package.json` 的 `engines`）。
@@ -147,7 +147,7 @@ host    = translate(plan)   // mcpServers → 宿主 MCP 配置；allowedTools �
 `translate` 下面全是你的代码，上面全是 SDK 的。下面是对 `127.0.0.1:8010` 上 CEP 服务的真实一次运行，场景 `timeliness-analysis`：
 
 ```js
-// #cep-sdk-ts — imports resolve from sdk/ts/src/index.js
+// #cep-sdk-ts — imports resolve from sdk/cep-sdk-ts/index.js
 const profile = await fetchProfile({
   cepBaseUrl: 'http://127.0.0.1:8010',
   scene: 'timeliness-analysis',
@@ -238,8 +238,8 @@ Profile 不只说明「有什么」，还说明「怎么连」。总得有人真
 | `sdk/spec/REFACTOR-PLAN.md` | 391 | 把两个宿主搬到 SDK 上的改造，逐个文件 |
 | `sdk/spec/mount-plan.schema.json` | — | `MountPlan` 唯一的结构真相 |
 | `sdk/spec/cases/*.json` | 10 个文件 | 10 组、120 条用例 |
-| `sdk/ts/src/` | 4615 | 适配器只该 import `index.js` 这一个入口 |
-| `sdk/py/cep_sdk_py/` | 4965 | 同一套接口，snake_case 命名 |
+| `sdk/cep-sdk-ts/` | 4947 | 适配器只该 import `index.js` 这一个入口 |
+| `sdk/cep-sdk-py/cep_sdk_py/` | 4965 | 同一套接口，snake_case 命名 |
 
 用例分组与条数：`prompt-assembly` 15、`channel-dispatch` 23、`server-aggregation` 9、`argument-merge` 10、`argument-filter` 10、`strip-declarative` 3、`allowlist` 7、`ledger-record` 12、`profile-validation` 5、`shared-helpers` 26。
 

@@ -16,7 +16,7 @@ import {
   activeConnectionCount,
   parseEvidenceText,
   McpToolError
-} from '../src/index.js'
+} from '../index.js'
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/mcp-fixture-server.mjs', import.meta.url))
 

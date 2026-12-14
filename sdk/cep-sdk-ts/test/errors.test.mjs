@@ -18,7 +18,7 @@ import {
   isCepUnavailableError,
   shouldFailClosed,
   classifyCepError
-} from '../src/index.js'
+} from '../index.js'
 
 /**
  * 模拟另一个包里的同名错误类：字段形状一致，原型链完全不同。

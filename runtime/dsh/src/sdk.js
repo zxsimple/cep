@@ -37,7 +37,7 @@ export {
   matchIntent,
   resolveScene,
   intentRulesOf
-} from '../../../sdk/ts/src/index.js'
+} from '../../../sdk/cep-sdk-ts/index.js'
 
 /**
  * 错误类型统一加 Sdk 前缀：本仓库 cep-client.js 与 provider.js 已有同名类，
@@ -62,4 +62,4 @@ export {
   shouldFailClosed,
   classifyCepError,
   SceneUnresolvedError as SdkSceneUnresolvedError
-} from '../../../sdk/ts/src/index.js'
+} from '../../../sdk/cep-sdk-ts/index.js'

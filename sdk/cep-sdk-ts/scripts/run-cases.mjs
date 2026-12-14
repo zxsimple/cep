@@ -58,7 +58,7 @@ import {
   matchIntent,
   resolveScene,
   intentRulesOf
-} from '../src/index.js'
+} from '../index.js'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const PACKAGE_ROOT = resolve(SCRIPT_DIR, '..')

@@ -34,7 +34,7 @@ import { after, before, test } from 'node:test'
 
 import { createJsonTransport } from '../src/cep-client.js'
 // 记录构造、摘要、时间戳格式、落盘与重试全部改成直接测 SDK：
-// 这些行为现在由 sdk/ts 负责，测门面只会测到「有没有把参数透传下去」。
+// 这些行为现在由 sdk/cep-sdk-ts 负责，测门面只会测到「有没有把参数透传下去」。
 // 留在本地的只有标识生成（ULID 单调状态）与回传通道接线。
 import {
   OUTCOMES,
@@ -42,7 +42,7 @@ import {
   contentDigest,
   postLedgerBatch,
   shanghaiIso
-} from '../../../sdk/ts/src/index.js'
+} from '../../../sdk/cep-sdk-ts/index.js'
 import { createManifestLedger, newUlid } from '../src/ledger.js'
 
 /** 固定时刻：2026-12-08T14:00:00+08:00，避免用例结果随运行时间漂移。 */

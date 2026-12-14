@@ -238,7 +238,7 @@ claude-verify: ## Claude Runtime 完整校验（安装 + 测试 + 演示，演�
 #      要跑具体子命令请直接执行 node src/main.js <子命令>，或加 CEPCTL_ARGS：# ---- CEP SDK ----------------------------------------------------------
 # SDK 是宿主无关的消费层，两个 Runtime 的改造依赖它先绿。
 # 契约用例是双语言实现等价的唯一判据，因此单列一个目标，失败时一眼看出是契约漂移。
-SDK := $(CURDIR)/sdk/ts
+SDK := $(CURDIR)/sdk/cep-sdk-ts
 SDK_MIN_CASES ?= 160
 SDK_MIN_TESTS ?= 80
 
@@ -270,7 +270,7 @@ sdk-verify: ## SDK 完整校验（TS 契约用例 + IO 测试）
 # ---- SDK 的 Python 实现 --------------------------------------------------
 # 与 TS 版跑同一批契约用例；差分测试才是「两个实现等价」的硬证据。
 # Python 实现放在独立 venv 之外也行，但必须能 import cep_sdk_py 与 pyyaml。
-SDKPY := $(CURDIR)/sdk/py
+SDKPY := $(CURDIR)/sdk/cep-sdk-py
 AS_VENV ?= $(CURDIR)/runtime/agentscope/.venv
 # 能 import agentscope 的解释器。CI 里由 setup-python 装到系统解释器，
 # 本地可以指向一个装了 agentscope 的 venv。

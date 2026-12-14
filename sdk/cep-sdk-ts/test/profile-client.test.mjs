@@ -20,7 +20,7 @@ import {
   isCepApiError,
   ProfileUnavailableError,
   ProfileSchemaError
-} from '../src/index.js'
+} from '../index.js'
 
 const PROFILE = {
   schema_version: 1,

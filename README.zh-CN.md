@@ -114,8 +114,8 @@ make sdk-diff        # 跨语言差分        42 + 240 + 5 + 468 组输入，逐
 | [service/](service/) | Python 服务端：Spec 校验、场景解析、语义路由、上下文组装、Provider、Manifest 账本、Profile 编译器、HTTP API |
 | [client/](client/) | TypeScript 客户端，契约由 OpenAPI 生成 |
 | [sdk/](sdk/) | 契约与它的指南：`spec/` 放语言无关的 schema、160 条用例、7 条裁决与 API 文档；`README.md` 与 `ADAPTER_GUIDE.md` 是消费它们的方式 |
-| [sdk/ts/](sdk/ts/) | TypeScript 实现：纯 ESM，零运行时依赖，无构建步骤 |
-| [sdk/py/](sdk/py/) | 同一份契约的 Python 实现，只依赖 `pyyaml` |
+| [sdk/cep-sdk-ts/](sdk/cep-sdk-ts/) | TypeScript 实现：纯 ESM，零运行时依赖，无构建步骤 |
+| [sdk/cep-sdk-py/](sdk/cep-sdk-py/) | 同一份契约的 Python 实现，只依赖 `pyyaml` |
 | [runtime/](runtime/) | 宿主适配层：把 Profile 翻译成某个 Agent 宿主能直接用的形状 |
 | [runtime/dsh/](runtime/dsh/) | DSH 宿主：用宿主的插件 API 注册稳定段、工具与回合段 |
 | [runtime/claude/](runtime/claude/) | Claude Agent SDK 宿主：把接入计划映射成 `options.mcpServers` 与工具白名单 |

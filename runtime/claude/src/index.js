@@ -9,7 +9,7 @@
  *      「环境不足」与「运行错误」两类。
  *
  * 宿主无关的逻辑（Profile 拉取与缓存、接入计划编译、参数合并与过滤、白名单、账本记录
- * 构造、Skill 正文装载、解耦自检）全部在 sdk/ts 里，实现只有一份。本包保留的是宿主
+ * 构造、Skill 正文装载、解耦自检）全部在 sdk/cep-sdk-ts 里，实现只有一份。本包保留的是宿主
  * 接线与宿主形状；这里若重新实现了一遍核心语义，那就是应该回收的代码。
  *
  * 与 runtime/（DSH 宿主）共用同一份 Profile 契约、同一套账本字段与同一个 SDK，但宿主
@@ -50,7 +50,7 @@ export {
 
 export { buildManifestRecord, contentDigest, createManifestLedger, OUTCOMES } from './manifest-ledger.js'
 
-// 场景解析的会话侧封装：判定语义在 SDK（sdk/ts 的 scene 模块），这里只导出带记忆的
+// 场景解析的会话侧封装：判定语义在 SDK（sdk/cep-sdk-ts 的 scene 模块），这里只导出带记忆的
 // 那一层。三个宿主共用同一份确定性规则，「命中即采用、零命中沿用上一次」才不会各写一遍。
 export { createSceneTracker } from './scene-tracker.js'
 

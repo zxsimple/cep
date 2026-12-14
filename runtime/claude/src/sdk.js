@@ -1,5 +1,5 @@
 /**
- * SDK 入口（sdk）：本运行时对 sdk/ts 的唯一依赖面。
+ * SDK 入口（sdk）：本运行时对 sdk/cep-sdk-ts 的唯一依赖面。
  *
  * 宿主无关的逻辑（Profile 拉取、接入计划编译、参数合并与过滤、白名单、账本记录、
  * 解耦自检、Skill 正文装载）全部在 SDK 里。把 import 收在一处有两件好处：适配器依赖的
@@ -54,4 +54,4 @@ export {
   resolveScene,
   intentRulesOf,
   writeLedgerLine
-} from '../../../sdk/ts/src/index.js'
+} from '../../../sdk/cep-sdk-ts/index.js'

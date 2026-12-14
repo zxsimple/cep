@@ -1,7 +1,7 @@
 # CEP SDK 核心契约（S0）
 
     文档状态：契约冻结（v1.2 基线）
-    适用范围：sdk-ts（S1）、sdk-py（S2）与所有宿主适配器
+    适用范围：cep-sdk-ts（S1）、cep-sdk-py（S2）与所有宿主适配器
     配套文件：mount-plan.schema.json、cases/*.json
 
 ## 0. 这份文档解决什么问题
@@ -211,7 +211,7 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 
 这是最廉价也最隐蔽的假绿：写错键名、复制粘贴漏改、忘记填期望，都会落到空 expect 上，而 harness 不会报错。
 
-因此**所有实现的 harness 必须硬性拒绝空 expect**（退出码 2，指出是哪条用例），而不是跳过或放行。当前 `sdk/ts/scripts/run-cases.mjs` 已实现，`sdk/py` 必须同样实现。
+因此**所有实现的 harness 必须硬性拒绝空 expect**（退出码 2，指出是哪条用例），而不是跳过或放行。当前 `sdk/ts/scripts/run-cases.mjs` 已实现，`sdk/cep-sdk-py` 必须同样实现。
 
 已加实测反证：临时注入一条 `expect: {}` 的用例，harness 报「空 expect 在子集比对下永远通过」并以退出码 2 退出；移除后回到 91 条全过、退出码 0。
 
@@ -239,7 +239,7 @@ TS 的 `JSON.stringify` 与 Python `json.dumps` 在标准转义上一致（`"` `
 | now | 可注入的时钟（测试用） |
 | logger | info / warn 日志门面 |
 
-**输出**：Profile 对象（15 个顶层字段，见 §4 的样例），外加获取来源与缓存时刻。两者都必须能读到，且不得污染 Profile 本体（宿主会把它整份传给别人、也会整份序列化）。推荐形态：返回 Profile 对象本身，把 `source`（network / revalidated / offline_cache）、`fetchedAt`、`etag`、`stale`、`cachePath` 作为**不可枚举**属性挂上去——`fetchProfile(opts) -> Profile` 的字面签名成立，`JSON.stringify` 也不会把元信息写进 Profile。两种语言必须一致，否则 sdk-py 与 sdk/ts 的调用方要写两套取法。
+**输出**：Profile 对象（15 个顶层字段，见 §4 的样例），外加获取来源与缓存时刻。两者都必须能读到，且不得污染 Profile 本体（宿主会把它整份传给别人、也会整份序列化）。推荐形态：返回 Profile 对象本身，把 `source`（network / revalidated / offline_cache）、`fetchedAt`、`etag`、`stale`、`cachePath` 作为**不可枚举**属性挂上去——`fetchProfile(opts) -> Profile` 的字面签名成立，`JSON.stringify` 也不会把元信息写进 Profile。两种语言必须一致，否则 sdk-py 与 sdk/cep-sdk-ts 的调用方要写两套取法。
 
 **失败情形**：
 
@@ -814,7 +814,7 @@ Profile 里编译后的规则长这样（字段名属于 Profile，不属于适�
 - Skill 文件是否存在（findMissingAssets 一类的适配器侧校验）；
 - ULID 生成（用例一律注入 manifestId / bundleId）；
 - 真实 MCP 进程握手与工具调用（S2 起真实 mcp-server 验证）；
-- **会话记忆本身**：契约用例只能断言纯函数（`resolveScene` 收到 `lastScene` 时怎么算），断不了适配器有没有真的把 `scene` 存回去。这条由两侧的 IO 测试用「命中 → 记忆 → 记忆」三轮对话覆盖（`sdk/ts/test/scene.test.mjs`、`sdk/py/tests/test_scene.py`）。
+- **会话记忆本身**：契约用例只能断言纯函数（`resolveScene` 收到 `lastScene` 时怎么算），断不了适配器有没有真的把 `scene` 存回去。这条由两侧的 IO 测试用「命中 → 记忆 → 记忆」三轮对话覆盖（`sdk/ts/test/scene.test.mjs`、`sdk/cep-sdk-py/tests/test_scene.py`）。
 
 ## 5. 适配器实现清单
 

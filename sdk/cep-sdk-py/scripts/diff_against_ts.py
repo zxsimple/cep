@@ -28,9 +28,9 @@
 2 的 53 次方的整数精度丢失正是这一步发生的。
 
 用法：
-  python sdk/py/scripts/diff_against_ts.py
-  python sdk/py/scripts/diff_against_ts.py --random-count 500 --seed 7
-  python sdk/py/scripts/diff_against_ts.py --cep-base-url http://127.0.0.1:8010 --skip-profile
+  python sdk/cep-sdk-py/scripts/diff_against_ts.py
+  python sdk/cep-sdk-py/scripts/diff_against_ts.py --random-count 500 --seed 7
+  python sdk/cep-sdk-py/scripts/diff_against_ts.py --cep-base-url http://127.0.0.1:8010 --skip-profile
 
 退出码：全部相等 0；有任何差异 1；环境或输入有问题 2。
 
@@ -51,7 +51,7 @@ import urllib.request
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PACKAGE_ROOT = os.path.dirname(SCRIPT_DIR)
-# 目录收进 sdk/py 之后多了一层：脚本在 sdk/py/scripts，仓库根要退三级。
+# 目录收进 sdk/py 之后多了一层：脚本在 sdk/cep-sdk-py/scripts，仓库根要退三级。
 REPO_ROOT = os.path.dirname(os.path.dirname(PACKAGE_ROOT))
 
 if PACKAGE_ROOT not in sys.path:

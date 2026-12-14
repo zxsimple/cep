@@ -15,7 +15,7 @@ import {
   CliConfigError,
   CliExecutionError,
   CliOutputError
-} from '../src/index.js'
+} from '../index.js'
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/cli-fixture.mjs', import.meta.url))
 

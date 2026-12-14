@@ -17,7 +17,7 @@ import {
   shanghaiIso,
   canonicalJson,
   contentDigest
-} from '../src/index.js'
+} from '../index.js'
 
 const PROFILE = {
   profile_name: 'timeliness-analysis',

@@ -4,7 +4,7 @@
 
 本文是 [README.zh-CN.md](README.zh-CN.md) 的操作版。读它之前请先看过那份文档的 §2（中间表示）；读完这七步，你手上会有一个真的接上了的宿主。每一步的结尾都有一个你能跑、能看的东西，全文没有一处要求你「相信描述」。
 
-凡是出现代码的地方，两种实现都给：`sdk/ts`（Node）与 `sdk/py`（Python）。两者接口同形，只是 `camelCase` 与 `snake_case` 的区别，挑你的宿主会说的那种，另一种跳过即可。
+凡是出现代码的地方，两种实现都给：`sdk/cep-sdk-ts`（Node）与 `sdk/cep-sdk-py`（Python）。两者接口同形，只是 `camelCase` 与 `snake_case` 的区别，挑你的宿主会说的那种，另一种跳过即可。
 
 最终产出：一个 450~600 行非注释的适配器。它能拉 Profile、编译计划、翻译成本宿主原生配置、注入提示词、在工具调用处做闸门与改写、写账本记录，并能证明挂载之后它没有再回源。
 
@@ -35,7 +35,7 @@
 
 ```js
 // @cep/cep-sdk-ts
-import { fetchProfile } from '../sdk/ts/src/index.js'
+import { fetchProfile } from '../sdk/cep-sdk-ts/index.js'
 
 const profile = await fetchProfile({
   cepBaseUrl: 'http://127.0.0.1:8010',
@@ -48,7 +48,7 @@ console.log(profile.source, profile.etag, profile.stale)   // network | revalida
 ```
 
 ```python
-# sdk-py — synchronous, unlike the Node version which returns a Promise
+# cep-sdk-py — synchronous, unlike the Node version which returns a Promise
 import cep_sdk_py as sdk
 
 profile = sdk.fetch_profile({
@@ -282,7 +282,7 @@ for (const warning of loaded.warnings) logger.warn(warning)
 ### 5.1 闸门：`isToolAllowed`
 
 ```js
-import { isToolAllowed } from '../sdk/ts/src/index.js'
+import { isToolAllowed } from '../sdk/cep-sdk-ts/index.js'
 
 const verdict = isToolAllowed(plan, toolName)   // toolName may be mcp__server__tool or tool
 if (!verdict.allowed) return { behavior: 'deny', message: verdict.reason }
@@ -339,7 +339,7 @@ MCP 的 `inputSchema` 是 `additionalProperties: false`，所以一个被当成�
 ### 5.3 结果取文本：`extractToolResultText`
 
 ```js
-import { extractToolResultText } from '../sdk/ts/src/index.js'
+import { extractToolResultText } from '../sdk/cep-sdk-ts/index.js'
 const text = extractToolResultText(hostResult)   // string | block array | {content} | {output} | {text}
 ```
 

@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME_ROOT = os.path.dirname(HERE)
 # 目录改成 runtime/agentscope 之后多了一层，代码根要退两级才到仓库根。
 CODE_ROOT = os.path.dirname(os.path.dirname(RUNTIME_ROOT))
-for extra in (RUNTIME_ROOT, os.path.join(CODE_ROOT, 'sdk', 'py')):
+for extra in (RUNTIME_ROOT, os.path.join(CODE_ROOT, 'sdk', 'cep-sdk-py')):
     if extra not in sys.path:
         sys.path.insert(0, extra)
 

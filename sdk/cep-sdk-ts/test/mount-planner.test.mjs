@@ -10,7 +10,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildMountPlan, buildAllowlist, loadSkillBodies } from '../src/index.js'
+import { buildMountPlan, buildAllowlist, loadSkillBodies } from '../index.js'
 
 /**
  * 深度冻结，任何写入都会在严格模式下抛错（ESM 默认严格模式）。

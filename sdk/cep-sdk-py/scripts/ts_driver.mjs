@@ -35,7 +35,7 @@ const PACKAGE_ROOT = resolve(SCRIPT_DIR, '..')
 // 目录收进 sdk/py 之后多了一层：PACKAGE_ROOT 是 sdk/py，仓库根要退两级。
 const REPO_ROOT = resolve(PACKAGE_ROOT, '..', '..')
 
-const { canonicalJson, sha256Hex } = await import(resolve(REPO_ROOT, 'sdk', 'ts', 'src', 'canonical.js'))
+const { canonicalJson, sha256Hex } = await import(resolve(REPO_ROOT, 'sdk', 'cep-sdk-ts', 'canonical.js'))
 const {
   buildMountPlan,
   isToolAllowed,
@@ -45,7 +45,7 @@ const {
   matchIntent,
   resolveScene,
   intentRulesOf
-} = await import(resolve(REPO_ROOT, 'sdk', 'ts', 'src', 'index.js'))
+} = await import(resolve(REPO_ROOT, 'sdk', 'cep-sdk-ts', 'index.js'))
 
 /**
  * 适配器助手的分派表：函数名与调用方式。取文本包成 {text}，与 Python 侧同构。

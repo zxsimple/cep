@@ -101,8 +101,8 @@ Two of the seven core functions are allowed to touch the world: `fetchProfile` (
 
 | Directory | What it is | Files | Lines (`wc -l`) |
 | --- | --- | --- | --- |
-| `sdk/ts/` | Node implementation, plain ESM JavaScript, zero runtime dependencies, no build step | 14 src / 9 test / 1 script | 4615 src / 1372 test / 498 script |
-| `sdk/py/` | Python implementation, depends on `pyyaml` only | 15 pkg / 11 test / 2 script | 4965 pkg / 1668 test / 1241 script |
+| `sdk/cep-sdk-ts/` | Node implementation, plain ESM JavaScript, zero runtime dependencies, no build step | 15 src / 9 test / 1 script | 4947 src / 1372 test / 498 script |
+| `sdk/cep-sdk-py/` | Python implementation, depends on `pyyaml` only | 15 pkg / 11 test / 2 script | 4965 pkg / 1668 test / 1241 script |
 | `sdk/spec/` | Language-neutral contract: schema, 120 cases, 7 rulings, API doc, refactor plan, decomposition analysis | 4 md + 1 schema + 10 case files | 1534 md / 5968 json |
 
 `sdk/ts/` is named `ts` but contains no TypeScript: the sources are `.js` files and there is no `tsconfig.json` and no compile step, which is how it stays at zero runtime and zero build dependencies. It requires Node 20 or newer (`engines` in its `package.json`).
@@ -147,7 +147,7 @@ host    = translate(plan)   // mcpServers → host MCP config, allowedTools → 
 Everything below `translate` is your code; everything above it is the SDK's. A real run against the CEP service on `127.0.0.1:8010`, with the `timeliness-analysis` scene:
 
 ```js
-// #cep-sdk-ts — imports resolve from sdk/ts/src/index.js
+// #cep-sdk-ts — imports resolve from sdk/cep-sdk-ts/index.js
 const profile = await fetchProfile({
   cepBaseUrl: 'http://127.0.0.1:8010',
   scene: 'timeliness-analysis',
@@ -238,8 +238,8 @@ Adapters that use these do not re-implement transport, and a fourth host inherit
 | `sdk/spec/REFACTOR-PLAN.md` | 391 | The refactor that moved both hosts onto the SDK, file by file |
 | `sdk/spec/mount-plan.schema.json` | — | The single structural truth for `MountPlan` |
 | `sdk/spec/cases/*.json` | 10 files | 120 cases in 10 groups |
-| `sdk/ts/src/` | 4615 | `index.js` is the only entry point an adapter should import |
-| `sdk/py/cep_sdk_py/` | 4965 | Same surface, snake_case names |
+| `sdk/cep-sdk-ts/` | 4947 | `index.js` is the only entry point an adapter should import |
+| `sdk/cep-sdk-py/cep_sdk_py/` | 4965 | Same surface, snake_case names |
 
 The case groups and their sizes: `prompt-assembly` 15, `channel-dispatch` 23, `server-aggregation` 9, `argument-merge` 10, `argument-filter` 10, `strip-declarative` 3, `allowlist` 7, `ledger-record` 12, `profile-validation` 5, `shared-helpers` 26.
 

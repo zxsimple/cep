@@ -20,7 +20,7 @@
  *   8. 同分规则按声明顺序确定（确定性，避免同一句话落在不同场景）。
  *
  * 【归一化与纯匹配已下沉到 SDK】
- * 本轮把 normalizeIntentRules 与 matchIntent 收进 sdk/ts 的 scene 模块，三个宿主共用
+ * 本轮把 normalizeIntentRules 与 matchIntent 收进 sdk/cep-sdk-ts 的 scene 模块，三个宿主共用
  * 同一份实现（契约用例见 sdk/spec/cases/scene-resolution.json，跨语言差分见 sdk-diff）。
  * 本文件因此分两段：前半段测 SDK 的纯函数，后半段测本宿主的薄封装（会话记忆与日志）。
  * 用例一条不删，只把 import 指向 SDK；断言的强度不变。

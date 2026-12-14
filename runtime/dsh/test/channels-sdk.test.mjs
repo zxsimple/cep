@@ -45,7 +45,7 @@ import {
   parseEvidenceText,
   shutdownAll,
   stripFrontmatter
-} from '../../../sdk/ts/src/index.js'
+} from '../../../sdk/cep-sdk-ts/index.js'
 
 /** 仓库根目录（本文件位于 runtime/test 下）。 */
 // 目录改成 runtime/dsh 之后多了一层：测试文件在 runtime/dsh/test，仓库根要退四级。

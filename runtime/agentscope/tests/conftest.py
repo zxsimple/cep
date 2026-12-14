@@ -3,7 +3,7 @@
 
 【为什么这里自己拼 sys.path】
 本包还没有发布到任何包索引，测试要能在一个干净的 checkout 里直接跑。两个目录
-（runtime/agentscope 与 sdk/py）都从本文件位置向上推导，不写死任何绝对路径。
+（runtime/agentscope 与 sdk/cep-sdk-py）都从本文件位置向上推导，不写死任何绝对路径。
 
 【为什么样例 Profile 是手写的】
 契约用例在 sdk/spec/cases 里，那是 SDK 的验收面；本包测的是「宿主接线」，需要的是
@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME_ROOT = os.path.dirname(HERE)
 # 目录改成 runtime/agentscope 之后多了一层，代码根要退两级才到仓库根。
 CODE_ROOT = os.path.dirname(os.path.dirname(RUNTIME_ROOT))
-for extra in (RUNTIME_ROOT, os.path.join(CODE_ROOT, 'sdk', 'py')):
+for extra in (RUNTIME_ROOT, os.path.join(CODE_ROOT, 'sdk', 'cep-sdk-py')):
     if extra not in sys.path:
         sys.path.insert(0, extra)
 
