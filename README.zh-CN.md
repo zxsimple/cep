@@ -38,7 +38,7 @@ git clone https://github.com/zxsimple/cep.git
 cd cep
 
 # 服务端依赖
-cd service && python -m venv .venv && ./.venv/bin/pip install -e ".[dev]" && cd ..
+cd service && python3 -m venv .venv && ./.venv/bin/pip install -e ".[dev]" && cd ..
 
 # 起服务
 make api        # http://127.0.0.1:8010
