@@ -7,11 +7,20 @@ hands down into AgentScope's MCP wiring, permission rules and toolkit, then writ
 turn. The contract of that representation lives in `sdk/spec/`; this package does not re-explain its design.
 
 - Language / deps: Python 3.12 + `agentscope==2.0.13` + the in-repo `sdk/cep-sdk-py` (import name `cep_sdk_py`)
-- Source: **11 `.py` files, 1445 lines total**; **772 lines** after dropping blank lines, full-line
-  comments and docstrings (85 of those lines are the `scripted_model.py` test double, leaving 1360 / 725)
-- Tests: **77 pytest cases** (71 passed + 6 skipped when node is missing); an 11-step demo script
+- Source: **11 `.py` files, 1499 lines total**; **791 lines** after dropping blank lines, full-line
+  comments and docstrings (85 of those lines are the `scripted_model.py` test double, leaving 1414 / 744)
+- Tests: **84 pytest cases** (78 passed + 6 skipped when node is missing); an 11-step demo script
 - Occurrences of Profile structural field names: **0**
 - Profile keys read directly: **1** (the ledger needs each tool's `constraints` and `authz`, see section 7)
+
+**Multi-turn conversation:** `create_agent(..., keep_history=True)` reuses the previous Agent and
+its `AgentState.context`, so the second turn's `reply()` can see what the first one said. The
+default `False` keeps the old "one assembly, one conversation" semantics — a batch-style
+one-question-one-answer should not carry the previous turn's history. A scene switch
+(`attach_context`) and `close()` both invalidate the cache, so an old Agent can never be reused
+across scenes. On reuse the argument middleware's `{task}` is retargeted to this turn's text,
+otherwise default arguments would still be filled from the previous question. Seven cases in
+`tests/test_multiturn.py` lock this down.
 
 ---
 
@@ -49,14 +58,14 @@ export PYTHONPATH=<repo>/sdk/cep-sdk-py:<repo>/runtime/agentscope
 # 1) demo: really connects to MCP, really calls tools, really gets evidence; no LLM involved
 /tmp/as-venv/bin/python runtime/agentscope/scripts/demo.py
 
-# 2) tests: 77 cases (6 spawn a Node subprocess; they skip when node is absent or CEP is unreachable)
+# 2) tests: 84 cases (6 spawn a Node subprocess; they skip when node is absent or CEP is unreachable)
 cd runtime/agentscope && /tmp/as-venv/bin/python -m pytest
 ```
 
 Equivalent make targets (`AS_PYTHON` must point at an interpreter that has both pytest and agentscope):
 
 ```bash
-make AS_PYTHON=/tmp/as-venv/bin/python agentscope-test   # 77 passed, guard floor 77
+make AS_PYTHON=/tmp/as-venv/bin/python agentscope-test   # 84 passed, guard floor 84
 make AS_PYTHON=/tmp/as-venv/bin/python agentscope-demo
 ```
 
@@ -74,8 +83,8 @@ When CEP is unreachable but a local Profile cache exists for the scene, the demo
 offline fallback and `Profile 来源` shows `offline_cache`. When CEP is reachable it is `network`
 (first fetch) or `revalidated` (ETag revalidation).
 
-For the tests, success is `77 passed`. Remove node from `PATH` and run the same command and you get
-`71 passed, 6 skipped` — the skipped ones are exactly the 6 that spawn a Node subprocess, not
+For the tests, success is `84 passed`. Remove node from `PATH` and run the same command and you get
+`78 passed, 6 skipped` — the skipped ones are exactly the 6 that spawn a Node subprocess, not
 silently passing tests.
 
 Below is real output from 2026-12-14 (trimmed; absolute paths elided):
@@ -122,17 +131,17 @@ into version control, and neither touches the repo-root `var/`.
 | `runtime_agentscope/paths.py` | 79 | Derives code root, isolated home, node executable and root-hint mapping from its own location |
 | `runtime_agentscope/mount.py` | 123 | Fetch Profile → compile mount plan → load Skill bodies → compose systemPrompt |
 | `runtime_agentscope/mcp_mount.py` | 234 | mcpServers → `StdioMCPConfig` / `HttpMCPConfig`; allowlist → `enable_tools` and permission rules; tool-name splitting; gate |
-| `runtime_agentscope/arguments.py` | 116 | Default-argument merge, schema filtering, required-key relaxation, `on_tool_call` middleware |
+| `runtime_agentscope/arguments.py` | 129 | Default-argument merge, schema filtering, required-key relaxation, `on_tool_call` middleware |
 | `runtime_agentscope/results.py` | 76 | Walk `tool_result` blocks in messages, extract `source_uri` evidence |
 | `runtime_agentscope/ledger.py` | 110 | Ledger record (holds the single Profile read) and writing it to disk |
 | `runtime_agentscope/scene_tracker.py` | 102 | Session-side scene memory: adopt on a hit, reuse the previous one on a miss, and log warnings |
-| `runtime_agentscope/runtime.py` | 397 | Orchestration: mount / scene / agent / invoke / record / selfcheck / close |
+| `runtime_agentscope/runtime.py` | 438 | Orchestration: mount / scene / agent / invoke / record / selfcheck / close |
 | `runtime_agentscope/errors.py` | 37 | Two host-side error types (with `code` and `allow_continue`) |
 | `runtime_agentscope/scripted_model.py` | 85 | **Test double**: a `ChatModelBase` implementation that is not an LLM and drives one scripted turn |
 | `scripts/demo.py` | 229 | The 11-step demo, every step an assertion |
-| `tests/*.py` | 1409 | 77 pytest cases (including `conftest.py` at 214 lines) |
+| `tests/*.py` | 1679 | 84 pytest cases (including `conftest.py` at 214 lines) |
 
-The 11 source files total 1445 lines; tests and demo are outside that figure and listed separately.
+The 11 source files total 1499 lines; tests and demo are outside that figure and listed separately.
 
 ## 4. Line counts: same ruler against the other two hosts
 
@@ -146,19 +155,19 @@ One ruler for all three, and both columns stated explicitly:
 | Adapter | Files | Total | Code lines |
 | --- | --- | --- | --- |
 | `runtime/dsh/src` | 9 `.js` | 3241 | 2077 |
-| `runtime/claude/src` | 9 `.js` | 1764 | 1135 |
-| **`runtime/agentscope/runtime_agentscope`** | **11 `.py`** | **1445** | **772** |
+| `runtime/claude/src` | 9 `.js` | 1822 | 1152 |
+| **`runtime/agentscope/runtime_agentscope`** | **11 `.py`** | **1499** | **791** |
 
 The third host is 18% smaller than the Claude host in total lines and 32% smaller in code lines;
 against the DSH host it is 55% smaller in total lines and 63% smaller in code lines. Excluding the
-85-line test double gives 1360 / 725, and the conclusion does not change.
+85-line test double gives 1414 / 744, and the conclusion does not change.
 
 Module-for-module on the same ruler (only responsibilities that line up on both sides):
 
 | Responsibility | AgentScope | Claude |
 | --- | --- | --- |
 | MCP wiring and permissions | `mcp_mount.py` 234 | `mcp-mount.js` 412 |
-| Runtime orchestration | `runtime.py` 397 | `runtime.js` 641 |
+| Runtime orchestration | `runtime.py` 438 | `runtime.js` 699 |
 | Ledger | `ledger.py` 110 | `manifest-ledger.js` 127 |
 | Path derivation | `paths.py` 79 | `paths.js` 80 |
 | Scene memory | `scene_tracker.py` 102 | `scene-tracker.js` 87 |

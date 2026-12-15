@@ -318,7 +318,7 @@ sdk-py-verify: ## Python 侧完整校验（契约用例 + IO 测试 + 差分）
 # 理由：宿主接线那 6 条在没有 node 时会 skip，属于合理的环境降级；
 # 但如果是测试文件没被发现（glob 写错、目录改名），总数会明显下降——
 # 那才是这个守卫要抓的东西。只数通过数会把「跳过了」和「丢了」混为一谈。
-AS_MIN_TESTS ?= 77
+AS_MIN_TESTS ?= 84
 
 agentscope-test: ## 跑 AgentScope 适配器测试（pytest，含用例数守卫）
 	@$(AS_PYTHON) -c "import pytest" 2>/dev/null || { \

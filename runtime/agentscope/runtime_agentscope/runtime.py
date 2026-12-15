@@ -70,6 +70,12 @@ class AgentScopeRuntime:
         # 本轮场景解析的留痕（reason、rule_id、requested_scene、switch_blocked 等）。
         self._scene_resolution = None
         self._tracker = None
+        # 多轮会话复用：keep_history=True 时缓存上一次的 Agent 与它的入参中间件。
+        # 缓存的 Agent 自带 AgentState.context，上一轮的 Msg 因此能被下一轮看到。
+        # 切场景（attach_context）时一律清空：systemPrompt、工具白名单与口径全换了，
+        # 把旧场景的对话历史带进新场景，等于拿 A 场景的上下文回答 B 场景的问题。
+        self._agent = None
+        self._agent_middleware = None
 
     def _now(self):
         clock = self.settings.get('now')
@@ -150,6 +156,10 @@ class AgentScopeRuntime:
         self._resolved_by = None
         self._scene_resolution = None
         self._tracker = None
+        # 装配换了一份上下文，缓存的 Agent 立刻作废：它的 systemPrompt 与工具集
+        # 是按上一份上下文建的，留着等于用旧能力回答新场景。
+        self._agent = None
+        self._agent_middleware = None
         self._ensure_tracker()
 
     async def mount(self):
@@ -276,6 +286,18 @@ class AgentScopeRuntime:
         注意这里是异步的：AgentScope 2.0.13 的 Toolkit.add_tool 是协程，
         同步调用只会得到一条「协程未被等待」的运行时告警，而工具一个都没注册上。
         """
+        toolkit, _middleware = await self._build_toolkit(task=task, sink=sink)
+        return toolkit
+
+    async def _build_toolkit(self, task='', sink=None):
+        """
+        建工具集并交出它的入参中间件。
+
+        与 create_toolkit 分开是为了多轮复用：复用 Agent 时要拿到中间件去 retarget
+        本轮任务文本，而公开签名返回 Toolkit 已经定型，不能为此改返回类型。
+
+        返回: (toolkit, middleware)。
+        """
         if self.plan is None:
             raise AgentScopeMountError('尚未挂载：先调用 await runtime.mount()，再来建工具集。')
         toolkit = Toolkit()
@@ -294,21 +316,36 @@ class AgentScopeRuntime:
                 tool.input_schema = arguments.effective_input_schema(tool.input_schema, defaults)
                 attach_middleware(tool, middleware)
                 await toolkit.add_tool(tool)
-        return toolkit
+        return toolkit, middleware
 
-    async def create_agent(self, model, task='', sink=None, name='cep-analyst'):
-        """用计划的 systemPrompt 与白名单工具建一个 Agent。"""
+    async def create_agent(self, model, task='', sink=None, name='cep-analyst', keep_history=False):
+        """
+        用计划的 systemPrompt 与白名单工具建一个 Agent。
+
+        参数 keep_history: 为 True 时复用上一次建的 Agent（连同它的 AgentState.context），
+            第二轮 agent.reply() 因此看得到第一轮说过的话。默认 False 保留「一次装配
+            一次对话」的旧语义——批处理式的一轮一答不该背上上一轮的历史。
+            切场景时缓存必然已被 attach_context 清空，所以跨场景不可能复用。
+        """
         # 每轮入口：先按本轮任务文本解析场景。必须在建工具集之前——切场景会换掉
         # systemPrompt 与白名单，先建工具集就会把旧场景的能力带进这一轮。
         await self.scene_for_turn(task)
-        toolkit = await self.create_toolkit(task=task, sink=sink)
-        return Agent(
+        if keep_history and self._agent is not None:
+            # 复用前换掉 {task}：中间件是上一轮建的，不换就会拿旧问题填本轮默认参数。
+            if self._agent_middleware is not None:
+                self._agent_middleware.retarget(task, sink)
+            return self._agent
+        toolkit, middleware = await self._build_toolkit(task=task, sink=sink)
+        agent = Agent(
             name=name,
             system_prompt=self.context['systemPrompt'] if self.context else '',
             model=model,
             toolkit=toolkit,
             state=AgentState(permission_context=mcp_mount.build_permission_context(self.plan or {})),
         )
+        self._agent = agent
+        self._agent_middleware = middleware
+        return agent
 
     async def invoke(self, tool_name, call_args=None, task=''):
         """
@@ -381,6 +418,10 @@ class AgentScopeRuntime:
     async def close(self):
         """关闭全部 MCP 连接（幂等：重复关闭不会报错）。"""
         await self._close_clients(self._clients)
+        # 连接没了，缓存的 Agent 与它持有的工具对象也就没用了：留着只会让下一次
+        # keep_history 复用到一个所有工具都连不上的 Agent。
+        self._agent = None
+        self._agent_middleware = None
 
 
 def attach_middleware(tool, middleware):

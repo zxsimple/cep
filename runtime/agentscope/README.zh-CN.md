@@ -7,11 +7,18 @@ AgentScope 的 MCP 接入、权限规则与工具集，跑完一轮再落一条�
 `sdk/spec/`，本包不重复解释它为什么那样设计。
 
 - 语言 / 依赖：Python 3.12 + `agentscope==2.0.13` + 同仓 `sdk/cep-sdk-py`（import 名 `cep_sdk_py`）
-- 源码：**11 个 `.py`，全量 1445 行**；去空行、整行注释与文档字符串后 **772 行**
-  （其中 `scripted_model.py` 85 行是测试替身，扣除后 1360 行 / 725 行）
-- 测试：**77 条 pytest**（无 node 时 71 通过 + 6 跳过）；演示脚本 11 步
+- 源码：**11 个 `.py`，全量 1499 行**；去空行、整行注释与文档字符串后 **791 行**
+  （其中 `scripted_model.py` 85 行是测试替身，扣除后 1414 行 / 744 行）
+- 测试：**84 条 pytest**（无 node 时 78 通过 + 6 跳过）；演示脚本 11 步
 - Profile 结构字段名出现次数：**0**
 - 直接读到的 Profile 字段：**1 处**（账本要每个工具的 `constraints` 与 `authz`，见第七节）
+
+**多轮对话：** `create_agent(..., keep_history=True)` 复用上一次的 Agent 与其
+`AgentState.context`，第二轮的 `reply()` 因此看得到第一轮说过的话。默认 `False`
+保持「一次装配一次对话」的旧语义——批处理式一轮一答不该背上上一轮的历史。
+切场景（`attach_context`）与 `close()` 都会让缓存作废，所以跨场景不可能复用旧 Agent；
+复用时会把入参中间件的 `{task}` 换成本轮文本，否则默认参数里填的还是上一轮的问题。
+锁住这些的是 `tests/test_multiturn.py` 的 7 条用例。
 
 ---
 
@@ -48,14 +55,14 @@ export PYTHONPATH=<repo>/sdk/cep-sdk-py:<repo>/runtime/agentscope
 # 1) 演示：真连 MCP、真调工具、真拿证据；不接 LLM
 /tmp/as-venv/bin/python runtime/agentscope/scripts/demo.py
 
-# 2) 测试：77 条（其中 6 条真起 Node 子进程，缺 node 或 CEP 不可达时整组跳过并说明原因）
+# 2) 测试：84 条（其中 6 条真起 Node 子进程，缺 node 或 CEP 不可达时整组跳过并说明原因）
 cd runtime/agentscope && /tmp/as-venv/bin/python -m pytest
 ```
 
 等价的 make 目标（`AS_PYTHON` 要指向同时装了 pytest 与 agentscope 的解释器）：
 
 ```bash
-make AS_PYTHON=/tmp/as-venv/bin/python agentscope-test   # 77 passed，守卫下限 77
+make AS_PYTHON=/tmp/as-venv/bin/python agentscope-test   # 84 passed，守卫下限 84
 make AS_PYTHON=/tmp/as-venv/bin/python agentscope-demo
 ```
 
@@ -72,7 +79,7 @@ make AS_PYTHON=/tmp/as-venv/bin/python agentscope-demo
 CEP 不可达但本地有该场景的 Profile 缓存时按离线回落继续跑，`Profile 来源` 显示
 `offline_cache`；CEP 可达时是 `network`（首次取）或 `revalidated`（带 ETag 复验）。
 
-测试成功就是 `77 passed`。把 node 从 PATH 拿掉再跑同一个命令，得到 `71 passed, 6 skipped`
+测试成功就是 `84 passed`。把 node 从 PATH 拿掉再跑同一个命令，得到 `78 passed, 6 skipped`
 ——跳过的正是那 6 条要起 Node 子进程的用例，不是静默通过。
 
 以下为 2026-12-14 实跑输出（截取，绝对路径已省略）：
@@ -118,17 +125,17 @@ decoupled=True  requestCount=1
 | `runtime_agentscope/paths.py` | 79 | 从自身位置推导代码根、隔离 home、node 可执行文件与根口令映射 |
 | `runtime_agentscope/mount.py` | 123 | 取 Profile → 编译接入计划 → 读 Skill 正文 → 拼 systemPrompt |
 | `runtime_agentscope/mcp_mount.py` | 234 | mcpServers → `StdioMCPConfig` / `HttpMCPConfig`；白名单 → `enable_tools` 与权限规则；工具名拆分；闸门 |
-| `runtime_agentscope/arguments.py` | 116 | 默认参数合并、按 schema 过滤、必填项下放、`on_tool_call` 中间件 |
+| `runtime_agentscope/arguments.py` | 129 | 默认参数合并、按 schema 过滤、必填项下放、`on_tool_call` 中间件 |
 | `runtime_agentscope/results.py` | 76 | 遍历消息里的 `tool_result` 块，提取 `source_uri` 证据 |
 | `runtime_agentscope/ledger.py` | 110 | 账本记录（含唯一一处 Profile 读取）与落盘 |
 | `runtime_agentscope/scene_tracker.py` | 102 | 会话侧场景记忆：命中即采用、零命中沿用上一次，并留下告警 |
-| `runtime_agentscope/runtime.py` | 397 | 编排：mount / scene / agent / invoke / record / selfcheck / close |
+| `runtime_agentscope/runtime.py` | 438 | 编排：mount / scene / agent / invoke / record / selfcheck / close |
 | `runtime_agentscope/errors.py` | 37 | 两个宿主侧错误类型（带 `code` 与 `allow_continue`） |
 | `runtime_agentscope/scripted_model.py` | 85 | **测试替身**：不是 LLM 的 `ChatModelBase` 实现，按剧本驱动一轮对话 |
 | `scripts/demo.py` | 229 | 11 步演示，每步都是断言 |
-| `tests/*.py` | 1409 | 77 条 pytest（含 `conftest.py` 214 行） |
+| `tests/*.py` | 1679 | 84 条 pytest（含 `conftest.py` 214 行） |
 
-源码 11 个文件合计 1445 行；测试与演示不在这个口径内，单列。
+源码 11 个文件合计 1499 行；测试与演示不在这个口径内，单列。
 
 ## 四、行数：与另两个宿主同口径对比
 
@@ -141,18 +148,18 @@ decoupled=True  requestCount=1
 | 适配器 | 文件 | 全量 | 代码行 |
 | --- | --- | --- | --- |
 | `runtime/dsh/src` | 9 个 `.js` | 3241 | 2077 |
-| `runtime/claude/src` | 9 个 `.js` | 1764 | 1135 |
-| **`runtime/agentscope/runtime_agentscope`** | **11 个 `.py`** | **1445** | **772** |
+| `runtime/claude/src` | 9 个 `.js` | 1822 | 1152 |
+| **`runtime/agentscope/runtime_agentscope`** | **11 个 `.py`** | **1499** | **791** |
 
 第三个宿主比 Claude 宿主少 18% 全量行、少 32% 代码行；比 DSH 宿主少 55% 全量行、少 63%
-代码行。扣掉 85 行测试替身后是 1360 行 / 725 行，结论不变。
+代码行。扣掉 85 行测试替身后是 1414 行 / 744 行，结论不变。
 
 按模块同口径对照（只列两边职责对齐的）：
 
 | 职责 | AgentScope | Claude |
 | --- | --- | --- |
 | MCP 接线与权限 | `mcp_mount.py` 234 | `mcp-mount.js` 412 |
-| 运行时编排 | `runtime.py` 397 | `runtime.js` 641 |
+| 运行时编排 | `runtime.py` 438 | `runtime.js` 699 |
 | 账本 | `ledger.py` 110 | `manifest-ledger.js` 127 |
 | 路径推导 | `paths.py` 79 | `paths.js` 80 |
 | 场景记忆 | `scene_tracker.py` 102 | `scene-tracker.js` 87 |

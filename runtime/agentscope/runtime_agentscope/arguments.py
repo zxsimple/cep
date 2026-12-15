@@ -98,6 +98,19 @@ class ArgumentMiddleware(ToolMiddlewareBase):
         self._task = task if isinstance(task, str) else ''
         self._sink = sink
 
+    def retarget(self, task='', sink=None):
+        """
+        换掉本轮任务文本与记录器。
+
+        为什么需要：多轮复用同一个 Agent 时工具集是上一轮建的，中间件里存的
+        {task} 替换值会一直是第一轮的原文。不换就会出现「第三轮调工具，默认参数
+        里填的却是第一轮的问题」——表面上工具调用成功，实际查的不是这一轮要的。
+
+        参数: task 本轮任务原文；sink 本轮记录器。
+        """
+        self._task = task if isinstance(task, str) else ''
+        self._sink = sink
+
     async def on_tool_call(self, tool, input_kwargs, next_handler):
         merged, warnings = merge_arguments(
             self._plan,
