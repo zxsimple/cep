@@ -148,6 +148,21 @@ function inlineJson(input) {
 }
 
 /**
+ * 从一条 SDK 消息里取会话标识。
+ *
+ * 为什么两个来源都认：init 消息一定带 session_id，但异常收尾时 init 可能已经拿到而
+ * result 没来；反过来续跑时 result 才是最权威的那条（resume 后 id 可能被 SDK 换掉）。
+ * 取不到就返回 null，让调用方保留上一次的值，不拿空串把会话「清空」。
+ * @param {object} message SDK 消息。
+ * @returns {string|null} 会话标识或 null。
+ */
+function sessionIdOf(message) {
+  if (message === null || message === undefined || typeof message !== 'object') return null
+  const candidate = message.session_id
+  return typeof candidate === 'string' && candidate !== '' ? candidate : null
+}
+
+/**
  * 把一条 SDK 消息压成一行摘要，正文完整放进 body。
  *
  * 摘要不说谎是硬要求：长度按真实字符数、正文不截断、空结果如实显示 0。
@@ -284,6 +299,17 @@ export function createClaudeRuntime(options) {
   let providerEnvInUse = settings.providerEnv
 
   /**
+   * 本会话的 SDK 会话标识。第一轮从 init 或 result 消息里取到，之后每轮以 resume 传回去。
+   *
+   * 为什么必须自己持有：runTurn 每次都是一次新的 query()，不把 session_id 接回去，
+   * 模型就看不到上一轮说过的话。Profile 的口径三键只能保证「不答错口径」，
+   * 保证不了「接着上一句说」——追问「刚才那个 3.2 天是怎么算的」必然答不上。
+   *
+   * 为空表示本轮（或下一轮）开新会话。
+   */
+  let sessionId = null
+
+  /**
    * 本轮任务文本，供 canUseTool 替换默认参数里的 {task} 占位符。
    *
    * 为什么用一个可变变量而不是参数：权限选项在挂载期建一次（canUseTool 是个闭包），
@@ -368,6 +394,10 @@ export function createClaudeRuntime(options) {
       return false
     }
     activeScene = target
+    // 切场景必须开新会话：system prompt、工具白名单与口径常量全换了。把旧场景的
+    // 对话历史带进新场景，等于让模型拿 A 场景的上下文回答 B 场景的问题，账本也会
+    // 出现「同一会话两种口径」的记录，事后无法解释。
+    sessionId = null
     logger.info(
       '已按本地缓存的 Profile 切换场景：' + target +
         '（缓存时刻 ' + String(cached.fetchedAt === null ? '未知' : cached.fetchedAt) + '）'
@@ -391,6 +421,9 @@ export function createClaudeRuntime(options) {
       requestsAtMount: Array.isArray(profileClient.requestLog) ? profileClient.requestLog.length : 0
     })
     activeScene = scene
+    // 重新挂载等于换一份上下文：上一轮留下的会话标识不再对应这套 system prompt 与
+    // 工具白名单，必须丢掉，否则下一轮会拿旧会话去接新装配。
+    sessionId = null
     // 规则只在这里读一次：从 Profile 取意图规则的知识收在 SDK 的 intentRulesOf 里，
     // 适配器不认识 intent_rules 这个字段名。
     tracker = createSceneTracker({
@@ -404,9 +437,10 @@ export function createClaudeRuntime(options) {
   /**
    * 执行一轮。
    *
-   * 参数: runOptions.prompt（必填）、maxTurns、signal、onMessage、nowMs。
+   * 参数: runOptions.prompt（必填）、maxTurns、signal、onMessage、nowMs、
+   *       freshSession（为 true 时本轮开新会话，不续上一轮）。
    * 返回: { outcome, exitCode, messages, toolCalls, toolResults, evidence, ready,
-   *         classification, ledgerPath, latencyMs, result }
+   *         classification, ledgerPath, latencyMs, sessionId, result }
    * 异常: EnvironmentInsufficientError（按退出码 2 处置）、RuntimeFailure。
    */
   async function runTurn(runOptions) {
@@ -433,6 +467,14 @@ export function createClaudeRuntime(options) {
     const resolvedBy = switchBlocked || resolution === null ? 'agent_default' : resolution.resolvedBy
     const state = mountState
 
+    // 续上一轮的会话：这是「运行后还能继续追问」的唯一开关。没有它，每轮都是
+    // 全新会话，多轮只能靠 system prompt 重建口径，而非真正接着上一句说。
+    // freshSession 是显式逃生口：要一次互不干扰的独立问答（批处理定时任务）时才用。
+    //
+    // 必须放在场景解析之后：switchScene 会清空 sessionId（换场景即换口径），
+    // 若在解析之前读，切换的那一轮仍会带着旧场景的历史进新场景。
+    const resumeSessionId = run.freshSession === true ? null : sessionId
+
     const controller = new AbortController()
     if (run.signal !== undefined && run.signal !== null && typeof run.signal.addEventListener === 'function') {
       if (run.signal.aborted) controller.abort()
@@ -457,6 +499,10 @@ export function createClaudeRuntime(options) {
       canUseTool: state.permission.canUseTool,
       maxTurns,
       abortController: controller,
+      // 有上一轮会话就续上；首次运行或刚切过场景时不传，由 SDK 新分配。
+      // 用展开而不是 resume: undefined：SDK 的 options 会被原样读，多一个键就多一处
+      // 「到底有没有传」的歧义，也便于测试直接断言键是否存在。
+      ...(resumeSessionId === null ? {} : { resume: resumeSessionId }),
       // 关键：不加载宿主用户的 ~/.claude 与项目 .claude 设置。那里可能有 hooks、
       // 额外 MCP server、CLAUDE.md，任何一项都会绕过本运行时的白名单。
       settingSources: [],
@@ -490,6 +536,13 @@ export function createClaudeRuntime(options) {
       }
     } catch (error) {
       thrown = error
+    }
+
+    // 会话标识以 result 为准，退回 init：续跑成功后下一轮才能接上同一段历史。
+    // 取不到就保留旧值——把会话「丢」比丢一轮更糟，下一轮会静默变成新会话。
+    const observedSessionId = sessionIdOf(finalResult) ?? (initEvidence === null ? null : initEvidence.sessionId)
+    if (observedSessionId !== null && typeof observedSessionId === 'string' && observedSessionId !== '') {
+      sessionId = observedSessionId
     }
 
     const latencyMs = now() - startedAt
@@ -587,7 +640,11 @@ export function createClaudeRuntime(options) {
 
     const report = {
       outcome, exitCode, messages, toolCalls, toolResults,
-      evidence: initEvidence, ready, classification, ledgerPath, latencyMs, result: finalResult
+      evidence: initEvidence, ready, classification, ledgerPath, latencyMs,
+      // 交回会话标识：调用方要自己接下一轮（跨进程续跑）或排查「历史到底接没接上」时，
+      // 这是唯一能拿去 resume 的东西，藏在闭包里等于用不上。
+      sessionId,
+      result: finalResult
     }
 
     if (classification !== null) {
@@ -626,7 +683,8 @@ export function createClaudeRuntime(options) {
     profileClient,
     ledger,
     getMountPlan: () => (mountState === null ? null : mountState.plan),
-    getSystemPrompt: () => (mountState === null ? '' : mountState.prompt)
+    getSystemPrompt: () => (mountState === null ? '' : mountState.prompt),
+    getSessionId: () => sessionId
   }
 }
 

@@ -37,7 +37,7 @@
 cd runtime/claude
 node /path/to/pnpm.mjs install
 
-# 2. 跑测试（47 条，node:test，不需要真实 CEP，也不起 CLI）
+# 2. 跑测试（54 条，node:test，不需要真实 CEP，也不起 CLI）
 make claude-test          # 等价：node --test test/*.test.mjs
 
 # 3. 跑演示（五阶段；阶段 4 需要真实凭据，见第三节）
@@ -216,8 +216,8 @@ Skill 通道当前只做「解析 + 报告」，不假装挂载。原因写清�
 ```
 runtime/claude/
   package.json
-  src/                          1,764 行 / 9 个 .js
-    runtime.js                    641  mount / runTurn / checkDecoupled / 失败归类
+  src/                          1,822 行 / 9 个 .js
+    runtime.js                    699  mount / runTurn / checkDecoupled / 失败归类
     mcp-mount.js                  412  channel_config → mcpServers / 白名单 / 四层防御
     profile-client.js             219  拉 Profile：ETag/304、内存+磁盘缓存、离线回落、版本拒绝
     manifest-ledger.js            127  本地 JSONL 账本（字段与 CEP Manifest 一致）
@@ -228,12 +228,13 @@ runtime/claude/
     system-prompt.js               54  稳定段 → system prompt；口径常量 → 附加段
   scripts/
     demo.mjs                          五阶段演示案例
-  test/                          5 个文件 / 47 条
+  test/                          6 个文件 / 54 条
     profile-mount.test.mjs         19 条：拉取、缓存、离线、版本、聚合、白名单、确定性、通道边界（撞名、Skill 来源、cli 可见性）
     runtime-ledger.test.mjs        11 条：四层防御、失败归类、账本格式、解耦自检、中断
     message-summary.test.mjs        8 条：演示摘要不许说谎（正文全文输出、长度不误算、真空结果如实、单行不换行）
     scene-resolution.test.mjs       6 条：命中规则、零命中沿用、无记忆且无默认场景、同一运行时连续两轮、命中但无缓存告警保持、命中且有缓存切换
     public-facade.test.mjs          3 条：公共门面能被加载、核心导出齐全、经门面真能构建挂载计划
+    session-resume.test.mjs         7 条：首轮不带 resume、第二轮续上、result 优先于 init、freshSession 开新会话、切场景清空、取不到不清空、重新挂载丢会话
   README.md
 ```
 
@@ -259,5 +260,5 @@ runtime/claude/
 3. **Skill 通道只解析不挂载**。需要等 SDK 支持「按路径注册单个 skill」，或由宿主在 `skills` 目录里预置。
 4. **CLI 通道只给描述不执行**。命令模板的中文占位符还没有求值器，目前由宿主自行渲染。
 5. **批量上报未接**。账本已按 `manifest_id` 与 CEP 同构落盘，但 `POST /v1/manifests/batch` 的发送端还没写（DSH Runtime 侧已实现，本包可参照并对齐重试/幂等语义）。
-6. **会话续跑未接**。`query()` 支持 `resume`/`continue`，本包每轮都是新会话；多轮追问要接上，才能验证「第三轮不丢 `definition_version`」这类回归。
+6. **会话续跑已接，但只验到接线层**。`runTurn()` 现在把上一轮的 `session_id` 以 `resume` 传回去，因此第二轮能看到第一轮说过的话；切场景时主动清空（换场景即换口径），`freshSession: true` 可显式开新会话，`report.sessionId` 与 `getSessionId()` 供调用方做跨进程续跑。锁住这条的是 `test/session-resume.test.mjs` 的 7 条用例。**尚未验证的**：真实凭据下的多轮对话——本机无凭据，验的是「传了 resume、切场景清了、取不到不清空」，不是「模型真的记住了上一句」。
 7. **`mergedProviderIds` 的命名可能反直觉**。三个 Provider 合并后条目名叫 `metric_platform`（字典序最小），对不熟悉的读者看不出它还服务 ontology 与 rag。更彻底的做法是给 Provider 增加显式的 `mcp_server_name` 字段，把命名权交回配置。

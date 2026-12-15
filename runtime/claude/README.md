@@ -37,7 +37,7 @@ The two runtimes exist side by side; neither replaces the other.
 cd runtime/claude
 node /path/to/pnpm.mjs install
 
-# 2. Run the tests (47 cases, node:test; no real CEP, no CLI started)
+# 2. Run the tests (54 cases, node:test; no real CEP, no CLI started)
 make claude-test          # equivalent: node --test test/*.test.mjs
 
 # 3. Run the demo (five stages; stage 4 needs real credentials, see section 3)
@@ -216,8 +216,8 @@ The Skill channel currently only does resolve-and-report, and does not pretend t
 ```
 runtime/claude/
   package.json
-  src/                          1,764 lines across 9 .js files
-    runtime.js                    641  mount / runTurn / checkDecoupled / failure classification
+  src/                          1,822 lines across 9 .js files
+    runtime.js                    699  mount / runTurn / checkDecoupled / failure classification
     mcp-mount.js                  412  channel_config → mcpServers / allowlist / four-layer defence
     profile-client.js             219  fetch Profile: ETag/304, memory + disk cache, offline fallback, version rejection
     manifest-ledger.js            127  local JSONL ledger (fields identical to the CEP Manifest)
@@ -228,7 +228,7 @@ runtime/claude/
     system-prompt.js               54  stable section → system prompt; metric constants → additional section
   scripts/
     demo.mjs                          five-stage demo case
-  test/                          5 files, 47 cases
+  test/                          6 files, 54 cases
     profile-mount.test.mjs         19 cases: fetch, cache, offline, version, aggregation, allowlist, determinism, channel boundaries (name collision, Skill source, cli visibility)
     runtime-ledger.test.mjs        11 cases: four-layer defence, failure classification, ledger format, decoupling self-check, interruption
     message-summary.test.mjs        8 cases: the demo summary must not lie (full body output, length not miscounted, empty results reported as such, single lines not wrapped)
@@ -259,5 +259,5 @@ If the first assertion were enough, it would amount to self-certification: there
 3. **The Skill channel only resolves, it does not mount.** This waits on SDK support for registering a single skill by path, or on the host pre-placing it in the `skills` directory.
 4. **The CLI channel only produces a description, it does not execute.** The command templates' Chinese placeholders have no evaluator yet; the host renders them for now.
 5. **Batch reporting is not wired.** The ledger already lands on disk isomorphic to CEP by `manifest_id`, but the sender for `POST /v1/manifests/batch` is not written yet (the DSH Runtime side has it; this package can follow it and align the retry and idempotency semantics).
-6. **Session resume is not wired.** `query()` supports `resume`/`continue`, but this package starts a new session every turn. Multi-turn follow-ups must be connected before regressions like the third turn not losing `definition_version` can be verified.
+6. **Session resume is wired, but only verified at the wiring layer.** `runTurn()` now passes the previous turn's `session_id` back as `resume`, so the second turn can see what the first one said. A scene switch clears it on purpose (new scene means new definitions), `freshSession: true` forces a new session, and `report.sessionId` plus `getSessionId()` let a caller resume across processes. Seven cases in `test/session-resume.test.mjs` lock this down. **Not yet verified:** real multi-turn conversation with credentials — this machine has none, so what is proven is "resume was passed, a scene switch cleared it, an unreadable id is not wiped", not "the model actually remembered the previous sentence".
 7. **The `mergedProviderIds` naming may be counter-intuitive.** After merging, the three Providers are called `metric_platform` (lexicographically smallest), and a reader unfamiliar with it cannot tell it also serves ontology and rag. A more thorough approach is to add an explicit `mcp_server_name` field to Provider and hand naming back to configuration.
