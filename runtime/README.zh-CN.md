@@ -37,8 +37,8 @@ SDK 把 `Profile` 变成 `MountPlan`：要起哪些 MCP 服务、允许哪些工
 | 宿主 | 源码 | 文件 | 测试 |
 | --- | --- | --- | --- |
 | `dsh/` | 3,241 行 | 9 | 113 |
-| `claude/` | 1,764 行 | 9 | 47 |
-| `agentscope/` | 1,445 行 | 11 | 77 |
+| `claude/` | 1,822 行 | 9 | 54 |
+| `agentscope/` | 1,499 行 | 11 | 84 |
 
 AgentScope 最小，因为它是第三个写的：那时共享行为（白名单闸门、参数视图、工具结果取文本、场景解析）已经进了 SDK。剩下的是宿主接线，那部分无法共享。
 
@@ -72,6 +72,29 @@ AgentScope 最小，因为它是第三个写的：那时共享行为（白名单
 - [`dsh/README.zh-CN.md`](dsh/README.zh-CN.md) —— DSH bundle、隔离 profile 安装、解耦验收
 - [`claude/README.zh-CN.md`](claude/README.zh-CN.md) —— 凭据边界、四层权限模型、Skill 与 CLI 通道
 - [`agentscope/README.zh-CN.md`](agentscope/README.zh-CN.md) —— AgentScope 2.0.13 的接口差异、脚本化模型演示
+
+## 多轮对话（运行后继续交互）
+
+三宿主「用户能连发消息」都成立，但「模型看得到上一轮说过的话」不是一回事。这件事分三层，
+只有第一层是真正的连续对话：
+
+| 能力 | DSH | Claude | AgentScope |
+| --- | --- | --- | --- |
+| 用户连发消息、每轮有响应 | 同一 `sessionId` 再发 `session/prompt` | 调用方循环调 `runTurn()` | 调用方循环 `agent.reply()` |
+| 模型看得到上一轮原话 | 宿主维护会话历史 | `resume` 传回上一轮 `session_id` | `keep_history=True` 复用同一 Agent |
+| 口径跨轮不丢 | 回合段每 turn 注入 | system prompt 自带口径三键 | system prompt 自带口径三键 |
+
+第三层三个宿主本来就有（口径是场景级常量，写进 system prompt，不依赖上一轮文本）。改造前
+缺的是第二层：Claude 每轮都是新会话、AgentScope 每轮新建 `AgentState`，于是「那改善建议呢」
+能答对（口径在），「刚才那个 3.2 天是怎么算的」答不上（历史不在）。
+
+改动落点都很小，且都不碰 SDK：Claude 记下 `session_id` 并以 `resume` 传回（切场景时清空），
+AgentScope 加一个 `keep_history` 开关复用 Agent 与其 `AgentState.context`（切场景与 `close()`
+时作废）。DSH 侧本来就是一等路径，用 `test/turn-profile-memory.test.mjs` 的 6 条用例锁着。
+
+**三个宿主都仍然不能「模型在运行中主动问用户」**：`AskUserQuestion` 在默认拒绝清单里，DSH 的
+`ask_user_question` 工具也没被这个 profile 装进来，AgentScope 的权限模式是 `DONT_ASK`。
+那是另一件事，与多轮对话不是同一个开关。
 
 ## 完整验证
 

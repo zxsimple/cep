@@ -37,8 +37,8 @@ Measured with `wc -l` over each host's source directory:
 | Host | Source | Files | Tests |
 | --- | --- | --- | --- |
 | `dsh/` | 3,241 lines | 9 | 113 |
-| `claude/` | 1,764 lines | 9 | 47 |
-| `agentscope/` | 1,445 lines | 11 | 77 |
+| `claude/` | 1,822 lines | 9 | 54 |
+| `agentscope/` | 1,499 lines | 11 | 84 |
 
 AgentScope is smallest because it is the third one written: by then the shared behaviour — allowlist gating, argument views, tool result text, scene resolution — was already in the SDK. What remains per host is host wiring, which cannot be shared.
 
@@ -72,6 +72,33 @@ Each directory has its own English and Chinese README with install steps, how to
 - [`dsh/README.md`](dsh/README.md) — DSH bundle, isolated profile install, decoupling check
 - [`claude/README.md`](claude/README.md) — credential boundary, four-layer permission model, Skill/CLI channels
 - [`agentscope/README.md`](agentscope/README.md) — AgentScope 2.0.13 API differences, scripted-model demo
+
+## Multi-turn conversation (interacting after the run starts)
+
+"The user can send several messages" is true on all three hosts. "The model can see what was said
+in the previous turn" is not the same thing, and only the second layer is a real conversation:
+
+| Capability | DSH | Claude | AgentScope |
+| --- | --- | --- | --- |
+| User keeps sending messages | another `session/prompt` on the same `sessionId` | caller loops on `runTurn()` | caller loops on `agent.reply()` |
+| Model sees the previous turn | host keeps session history | `resume` carries the previous `session_id` | `keep_history=True` reuses the same Agent |
+| Definitions survive turns | turn section injected every turn | system prompt carries the three definition keys | system prompt carries the three definition keys |
+
+All three already had the third layer (definitions are scene-level constants baked into the system
+prompt, not derived from the previous text). What was missing is the second: Claude started a new
+session every turn and AgentScope built a fresh `AgentState` every turn, so "what about the
+improvement plan?" was answered correctly (definitions were there) while "how was that 3.2 days
+calculated?" could not be (history was not).
+
+Both fixes are small and neither touches the SDK: Claude remembers the `session_id` and passes it
+back as `resume` (cleared on a scene switch); AgentScope gets a `keep_history` switch that reuses
+the Agent and its `AgentState.context` (invalidated on a scene switch and on `close()`). DSH was
+already a first-class path and is locked by the six cases in `test/turn-profile-memory.test.mjs`.
+
+**None of the three hosts can yet have the model ask the user a question mid-run**:
+`AskUserQuestion` is in the default deny list, DSH's `ask_user_question` tool is not installed by
+this profile, and AgentScope's permission mode is `DONT_ASK`. That is a separate switch from
+multi-turn conversation.
 
 ## Full verification
 
