@@ -92,6 +92,19 @@ AgentScope 最小，因为它是第三个写的：那时共享行为（白名单
 AgentScope 加一个 `keep_history` 开关复用 Agent 与其 `AgentState.context`（切场景与 `close()`
 时作废）。DSH 侧本来就是一等路径，用 `test/turn-profile-memory.test.mjs` 的 6 条用例锁着。
 
+三个宿主各有一个对话入口（都需要先起 `make api`，并自备对应宿主/模型的凭据）：
+
+| 命令 | 宿主 | 启动前要准备 |
+| --- | --- | --- |
+| `make dsh-chat` | DSH（Cordis 插件 / JSON-RPC） | 先 `make runtime-install`；DSH 的模型凭据（如 `DEEPSEEK_API_KEY`） |
+| `make claude-chat` | Claude Agent SDK | `ANTHROPIC_API_KEY`（或兼容网关） |
+| `make agentscope-chat` | AgentScope 2.0.13 | `AS_PYTHON` 指向含 agentscope 的 venv；`DEEPSEEK_API_KEY`／`OPENAI_API_KEY`／`ANTHROPIC_API_KEY` 之一 |
+
+三个入口都支持多轮：下一轮能看到上一轮说过的话；`/help` 看命令、`/new` 开新会话、`/exit` 退出。
+三个入口的输出格式一致：头部是 `CEP Runtime · 交互模式` 与 `宿主=...`，挂载行是
+`已挂载：profile=...，工具=N 个`，回答以 `助手> ` 开头，每轮结尾是
+`（第 N 轮 · 用时 Xms）`，失败行是 `本轮失败：...`。细节见各宿主 README 的「交互式对话」一节。
+
 **三个宿主都仍然不能「模型在运行中主动问用户」**：`AskUserQuestion` 在默认拒绝清单里，DSH 的
 `ask_user_question` 工具也没被这个 profile 装进来，AgentScope 的权限模式是 `DONT_ASK`。
 那是另一件事，与多轮对话不是同一个开关。

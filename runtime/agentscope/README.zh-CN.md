@@ -66,6 +66,28 @@ make AS_PYTHON=/tmp/as-venv/bin/python agentscope-test   # 84 passed，守卫下
 make AS_PYTHON=/tmp/as-venv/bin/python agentscope-demo
 ```
 
+### 交互式对话（`make agentscope-chat`）
+
+演示跑一轮就退出，对话用：
+
+```bash
+export DEEPSEEK_API_KEY=...        # 或 OPENAI_API_KEY / ANTHROPIC_API_KEY
+make AS_PYTHON=/tmp/as-venv/bin/python agentscope-chat
+```
+
+它挂载一次 Profile，逐行读输入；每轮调用 `create_agent(keep_history=True)` 复用同一个
+Agent，因此第二轮看得到第一轮说过的话。默认 provider 按环境变量推断（`DEEPSEEK_API_KEY`
+优先），可用 `AGENTSCOPE_PROVIDER` / `AGENTSCOPE_MODEL` / `AGENTSCOPE_API_KEY` /
+`AGENTSCOPE_BASE_URL` 显式指定。交互命令：`/help`、`/new`（丢历史开新会话）、
+`/session`、`/exit`（`/quit`）。
+
+没有模型凭据时可用测试替身核对对话循环（不接 LLM，仅验证接线）：
+
+```bash
+cd runtime/agentscope && /tmp/as-venv/bin/python scripts/chat.py --scripted
+# 或经 make：make AS_PYTHON=/tmp/as-venv/bin/python agentscope-chat CHAT_ARGS=--scripted
+```
+
 ### 看到什么算成功
 
 演示共 11 步，每步都是断言：
@@ -133,6 +155,7 @@ decoupled=True  requestCount=1
 | `runtime_agentscope/errors.py` | 37 | 两个宿主侧错误类型（带 `code` 与 `allow_continue`） |
 | `runtime_agentscope/scripted_model.py` | 85 | **测试替身**：不是 LLM 的 `ChatModelBase` 实现，按剧本驱动一轮对话 |
 | `scripts/demo.py` | 229 | 11 步演示，每步都是断言 |
+| `scripts/chat.py` | 267 | 交互式多轮对话：逐行读输入，`keep_history=True` 复用 Agent |
 | `tests/*.py` | 1679 | 84 条 pytest（含 `conftest.py` 214 行） |
 
 源码 11 个文件合计 1499 行；测试与演示不在这个口径内，单列。

@@ -31,9 +31,29 @@ make runtime-test
 
 # 3. 打印装配树
 make runtime-dump
+
+# 4. 交互式对话（多轮；/exit 退出）
+make dsh-chat
 ```
 
 `make runtime-install` 结尾会跑一次 `--dump-config` 断言，所以 patch 有问题会在安装时就失败，而不是等到第一次对话。
+
+### 交互式对话（`make dsh-chat`）
+
+它把 DSH Runtime 当 JSON-RPC 服务拉起来（与 `make runtime-smoke` 同一套握手），
+然后逐行读用户输入、逐轮发 `session/prompt`，并把 `session.event` 里的助手文本与
+工具调用打印出来。所有轮共用同一个 `sessionId`——多轮对话是 DSH 宿主原生能力，
+场景记忆（零命中沿用上一次）与回合段注入都按每 turn 走。
+
+启动前需要两件事：
+
+1. 已运行过 `make runtime-install`（在 `.cep-runtime/` 下生成 `cep-runtime` profile）；
+2. 有可用的模型凭据。DSH 默认 provider/model 是 `deepseek-official` / `deepseek-flash`，
+   凭据由 DSH 的凭据服务或环境变量提供（例如 `export DEEPSEEK_API_KEY=...`）。
+   可用 `DSH_PROVIDER` / `DSH_MODEL` 覆盖握手参数。
+
+交互命令：`/help`、`/new`（换一个 `sessionId` 开新会话）、`/session`、`/exit`（`/quit`）。
+退出码：`0` 正常退出；`2` 一轮都没有成功（通常是凭据缺失或无效）；`1` 握手/装配失败。
 
 ## 环境边界
 
@@ -81,6 +101,7 @@ patch 对它指向的每一行是**替换**整个 config，不是合并，所以
 | `install.mjs` | 建隔离 profile、安装、写 `run.sh`、跑装配断言 |
 | `run-tests.mjs` | 跑测试，带用例数守卫 |
 | `smoke.mjs` | 真内核冒烟：起 profile、发 `initialize`、断言 `serverInfo.name`、发 `shutdown` |
+| `chat.mjs` | 交互式多轮对话：逐行读输入，发 `session/prompt`，订阅 `session.event` |
 | `verify-decoupled.mjs` | 用证据证明解耦（见下） |
 
 ## 解耦到底证明了什么

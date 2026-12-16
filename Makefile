@@ -20,6 +20,8 @@ CONFIG_DIR := $(CURDIR)/config
 # 参考 Agent Runtime 是独立产品：运行时包在 runtime/，隔离 DSH_HOME 在本目录下。
 RT := $(CURDIR)/runtime/dsh
 CEP_HOME := $(CURDIR)/.cep-runtime
+# 交互式对话的额外参数（例如 CHAT_ARGS=--scripted 让 AgentScope 用测试替身）。
+CHAT_ARGS ?=
 # 宿主 DSH 的路径优先取环境变量，缺省回落到本机安装位置（也可在命令行覆盖）。
 DSH_RUNTIME_BIN ?= $(or $(DSH_NODE_EXECUTABLE),/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness)
 DSH_RUNTIME_LIB ?= $(or $(DSH_INSTALL_DIR),/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh)
@@ -31,9 +33,9 @@ CEP_CLI := ELECTRON_RUN_AS_NODE=1 "$(DSH_RUNTIME_BIN)" "$(DSH_RUNTIME_LIB)/lib/b
 .PHONY: help install validate test snapshot eval eval-json lint clean api openapi openapi-check api-test \
 	client-install client-gen client-check client-test client-verify \
 	runtime-install runtime-dump runtime-check runtime-smoke runtime-test runtime-verify \
-	claude-install claude-test claude-demo claude-verify \
+	dsh-chat claude-install claude-test claude-chat claude-demo claude-verify \
 	sdk-test sdk-cases sdk-verify sdk-py-test sdk-py-cases sdk-diff sdk-diff-live sdk-py-verify \
-	agentscope-test agentscope-demo
+	agentscope-test agentscope-demo agentscope-chat
 	cepctl cli-test mcp-test bench
 
 help: ## 列出所有可用命令
@@ -154,6 +156,13 @@ runtime-smoke: ## 真内核冒烟：拉起 profile 跑 JSON-RPC 握手，失败�
 		DSH_INSTALL_DIR="$(DSH_RUNTIME_LIB)" \
 		PATH=$(NODE_BIN):$$PATH "$(NODE)" scripts/smoke.mjs
 
+dsh-chat: ## 启动 DSH Runtime 交互式对话（/exit 退出；模型凭据由 DSH 配置提供）
+	@cd "$(CURDIR)/runtime/dsh" && \
+		DSH_HOME="$(CEP_HOME)" \
+		DSH_NODE_EXECUTABLE="$(DSH_RUNTIME_BIN)" \
+		DSH_INSTALL_DIR="$(DSH_RUNTIME_LIB)" \
+		PATH=$(NODE_BIN):$$PATH "$(NODE)" scripts/chat.mjs $(CHAT_ARGS)
+
 # 逐级递进：先静态装配断言，再真内核握手，最后单元测试。
 # 用递归 make 而不是并列依赖：三者的失败顺序就是排查顺序，不能并行也不能乱序。
 runtime-verify: ## Runtime 完整校验（装配断言 + 真内核冒烟 + 单元测试）
@@ -180,6 +189,9 @@ claude-install: ## 安装 Claude Runtime 依赖（runtime/claude 下 pnpm instal
 
 claude-test: ## 运行 Claude Runtime 测试（node:test，含用例数守卫）
 	@cd "$(CLAUDE_RT)" && $(NODE) scripts/run-tests.mjs
+
+claude-chat: ## 启动 Claude Runtime 交互式对话（多轮；/exit 退出，需要真实凭据）
+	@cd "$(CLAUDE_RT)" && PATH=$(NODE_BIN):$$PATH $(NODE) scripts/chat.mjs $(CHAT_ARGS)
 
 # 演示脚本的退出码有语义：0 全流程完成、2 环境不足（缺 Anthropic 凭据）、1 真错误。
 # 本目标原样透传，不做美化——把 2 吞成 0 会让「有没有真的连上模型」变得无法判断。
@@ -339,6 +351,9 @@ agentscope-test: ## 跑 AgentScope 适配器测试（pytest，含用例数守卫
 
 agentscope-demo: ## 跑 AgentScope 端到端演示（不需要 LLM 凭据）
 	@cd "$(CURDIR)/runtime/agentscope" && $(AS_PYTHON) scripts/demo.py
+
+agentscope-chat: ## 启动 AgentScope Runtime 交互式对话（需要模型凭据；--scripted 可自检）
+	@cd "$(CURDIR)/runtime/agentscope" && PATH=$(NODE_BIN):$$PATH $(AS_PYTHON) scripts/chat.py $(CHAT_ARGS)
 
 
 #         make cepctl CEPCTL_ARGS="health"

@@ -31,9 +31,29 @@ make runtime-test
 
 # 3. Print the assembled tree
 make runtime-dump
+
+# 4. Interactive chat (multi-turn; /exit to quit)
+make dsh-chat
 ```
 
 `make runtime-install` finishes with a `--dump-config` assertion, so a broken patch fails at install time rather than at first prompt.
+
+### Interactive chat (`make dsh-chat`)
+
+It starts the DSH runtime as a JSON-RPC service (the same handshake as `make runtime-smoke`), then reads
+stdin line by line and sends one `session/prompt` per line, printing the assistant text and tool calls from
+the `session.event` stream. Every turn shares one `sessionId` — multi-turn conversation is native to the DSH
+host, and scene memory plus per-turn injection work as usual.
+
+Two prerequisites:
+
+1. `make runtime-install` has been run (it creates the `cep-runtime` profile under `.cep-runtime/`);
+2. model credentials are available. The default provider/model is `deepseek-official` / `deepseek-flash`;
+   credentials come from DSH's credential service or from the environment (for example
+   `export DEEPSEEK_API_KEY=...`). Override the handshake with `DSH_PROVIDER` / `DSH_MODEL`.
+
+Commands: `/help`, `/new` (new `sessionId`), `/session`, `/exit` (`/quit`). Exit codes: `0` normal exit;
+`2` no turn succeeded (usually missing or invalid credentials); `1` handshake or assembly failure.
 
 ## Environment boundary
 
@@ -43,6 +63,7 @@ Two targets need the DSH desktop application installed, because they start a rea
 | --- | --- | --- |
 | `make runtime-check` | the assembled tree contains `cep-context` and `sdk-jsonrpc-server` | the DSH app |
 | `make runtime-smoke` | the kernel actually accepts `initialize` | the DSH app, plus `DSH_NODE_EXECUTABLE` and `DSH_INSTALL_DIR` |
+| `make dsh-chat` | multi-turn conversation over `session/prompt` and `session.event` | the installed profile and model credentials |
 
 `runtime-check` only greps two names out of the dumped config. That is why `runtime-smoke` exists: it really starts the profile and really handshakes, so a patch that assembles but fails to apply is caught.
 
@@ -79,8 +100,9 @@ The patch **replaces** the whole config of each line it points at rather than me
 | Script | Purpose |
 | --- | --- |
 | `install.mjs` | Create the isolated profile, install, write `run.sh`, assert assembly |
-| `run-tests.mjs` | Run the suite with a case-count guard |
+| `run-tests.mjs` | Run the tests with a case-count guard |
 | `smoke.mjs` | Real-kernel smoke: start the profile, send `initialize`, assert `serverInfo.name`, send `shutdown` |
+| `chat.mjs` | Interactive multi-turn chat: read stdin, send `session/prompt`, subscribe to `session.event` |
 | `verify-decoupled.mjs` | Prove decoupling with evidence (see below) |
 
 ## Decoupling: what it actually claims

@@ -69,6 +69,30 @@ make AS_PYTHON=/tmp/as-venv/bin/python agentscope-test   # 84 passed, guard floo
 make AS_PYTHON=/tmp/as-venv/bin/python agentscope-demo
 ```
 
+### Interactive chat (`make agentscope-chat`)
+
+The demo runs one turn and exits; for conversation use:
+
+```bash
+export DEEPSEEK_API_KEY=...        # or OPENAI_API_KEY / ANTHROPIC_API_KEY
+make AS_PYTHON=/tmp/as-venv/bin/python agentscope-chat
+```
+
+It mounts the Profile once, then reads stdin line by line; each turn calls
+`create_agent(keep_history=True)` and reuses the same Agent, so the second turn can see what the
+first one said. The default provider is inferred from the environment (`DEEPSEEK_API_KEY`
+first); override with `AGENTSCOPE_PROVIDER` / `AGENTSCOPE_MODEL` / `AGENTSCOPE_API_KEY` /
+`AGENTSCOPE_BASE_URL`. Commands: `/help`, `/new` (drop history, new session), `/session`,
+`/exit` (`/quit`).
+
+Without model credentials, the scripted test double can verify the chat loop (no LLM, wiring
+only):
+
+```bash
+cd runtime/agentscope && /tmp/as-venv/bin/python scripts/chat.py --scripted
+# or through make: make AS_PYTHON=/tmp/as-venv/bin/python agentscope-chat CHAT_ARGS=--scripted
+```
+
 ### What success looks like
 
 The demo has 11 steps and every step is an assertion:
@@ -139,6 +163,7 @@ into version control, and neither touches the repo-root `var/`.
 | `runtime_agentscope/errors.py` | 37 | Two host-side error types (with `code` and `allow_continue`) |
 | `runtime_agentscope/scripted_model.py` | 85 | **Test double**: a `ChatModelBase` implementation that is not an LLM and drives one scripted turn |
 | `scripts/demo.py` | 229 | The 11-step demo, every step an assertion |
+| `scripts/chat.py` | 267 | Interactive multi-turn chat: read stdin, reuse the Agent with `keep_history=True` |
 | `tests/*.py` | 1679 | 84 pytest cases (including `conftest.py` at 214 lines) |
 
 The 11 source files total 1499 lines; tests and demo are outside that figure and listed separately.

@@ -40,10 +40,13 @@ node /path/to/pnpm.mjs install
 # 2. 跑测试（54 条，node:test，不需要真实 CEP，也不起 CLI）
 make claude-test          # 等价：node --test test/*.test.mjs
 
-# 3. 跑演示（五阶段；阶段 4 需要真实凭据，见第三节）
+# 3. 交互式对话（多轮，需要真实凭据，见第三节）
+make claude-chat
+
+# 4. 跑演示（五阶段；阶段 4 需要真实凭据，见第三节）
 make claude-demo
 
-# 4. 完整校验（安装 + 测试 + 演示，演示允许退出码 2）
+# 5. 完整校验（安装 + 测试 + 演示，演示允许退出码 2）
 make claude-verify
 ```
 
@@ -67,6 +70,33 @@ make claude-verify
 
 `make claude-demo` 把这个边界识别为**既定期望**：脚本自身仍返回 `2`，但 Make 目标会打印一行边界说明并以 `0` 退出——把一个已知的环境边界报成 `make: *** Error 2`，会让人以为目标坏了，而真正的代码故障会被这条假红淹没。
 真故障仍然失败：非 `0` 非 `2` 的退出码会被原样透传，并明确打印「这不是缺凭据，上面的报错需要修」。
+
+### 交互式对话（`make claude-chat`）
+
+`make claude-demo` 跑一轮就退出，用来核对装配证据；要做多轮对话用 `make claude-chat`
+（或 `cd runtime/claude && node scripts/chat.mjs`）：
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...      # 或 ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN
+make claude-chat
+```
+
+启动后先挂载一次 Profile，然后逐行读输入；每读完一行就调一次 `runTurn()`，并把上一轮的
+`session_id` 以 `resume` 传回，因此第二轮看得到第一轮说过的话。轮次之间不重新取 Profile，
+也不重新挂 MCP。
+
+交互命令：
+
+| 命令 | 作用 |
+| --- | --- |
+| `/help` | 显示命令列表 |
+| `/new` | 下一轮开新会话（不续上一轮历史） |
+| `/session` | 显示当前会话标识 |
+| `/exit`、`/quit` | 退出 |
+
+退出码：`0` 正常退出；`2` 试过但没有任何一轮成功（通常是缺凭据/限额）；`1` 启动阶段
+真错误（拿不到 Profile、装配失败）。无凭据时脚本仍会完成挂载并把环境边界打印出来，
+不会假装对话成功。
 
 ---
 
@@ -228,6 +258,7 @@ runtime/claude/
     system-prompt.js               54  稳定段 → system prompt；口径常量 → 附加段
   scripts/
     demo.mjs                          五阶段演示案例
+    chat.mjs                          交互式多轮对话（逐行读输入，resume 续会话）
   test/                          6 个文件 / 54 条
     profile-mount.test.mjs         19 条：拉取、缓存、离线、版本、聚合、白名单、确定性、通道边界（撞名、Skill 来源、cli 可见性）
     runtime-ledger.test.mjs        11 条：四层防御、失败归类、账本格式、解耦自检、中断

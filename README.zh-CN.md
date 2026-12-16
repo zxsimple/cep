@@ -87,14 +87,26 @@ make cli-test        # CLI 通道        13 通过
 make mcp-test        # MCP 通道        16 通过
 make client-verify   # TS 客户端       31 通过（含 tsc 与漂移检查）
 make runtime-test    # DSH Runtime     113 通过
-make claude-test     # Claude Runtime   41 通过
-make agentscope-test # AgentScope 宿主  71 通过
+make claude-test     # Claude Runtime   54 通过
+make agentscope-test # AgentScope 宿主  84 通过
 make sdk-verify      # SDK（TypeScript） 160 条契约用例 + 65 条 IO 测试
 make sdk-py-verify   # SDK（Python）     160 条契约用例 + 102 条 pytest + 差分
 make sdk-diff        # 跨语言差分        42 + 240 + 5 + 468 组输入，逐字节相同
 ```
 
 `make runtime-check`（装配断言）与 `make runtime-smoke`（真内核握手）需要本机安装 DSH 桌面应用，CI 中跳过。`make sdk-diff` 是「两个 SDK 实现等价」唯一的硬证据——两侧都跑通同一批 160 条用例不算数。
+
+## 交互式对话
+
+三个宿主各有一个多轮对话入口（先起 `make api`，并自备对应宿主的模型凭据）：
+
+| 命令 | 宿主 | 启动前要准备 |
+| --- | --- | --- |
+| `make dsh-chat` | DSH（Cordis 插件 / JSON-RPC） | 先 `make runtime-install`；DSH 的模型凭据（如 `DEEPSEEK_API_KEY`） |
+| `make claude-chat` | Claude Agent SDK | `ANTHROPIC_API_KEY`（或兼容网关） |
+| `make agentscope-chat` | AgentScope 2.0.13 | `AS_PYTHON` 指向含 agentscope 的 venv；`DEEPSEEK_API_KEY`／`OPENAI_API_KEY`／`ANTHROPIC_API_KEY` 之一 |
+
+每个入口都逐行读输入，下一轮看得到上一轮说过的话：`/help` 看命令、`/new` 开新会话、`/exit` 退出。细节见 `runtime/` 下各宿主 README 的「交互式对话」一节。
 
 ## 技术栈
 

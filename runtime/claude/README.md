@@ -40,10 +40,13 @@ node /path/to/pnpm.mjs install
 # 2. Run the tests (54 cases, node:test; no real CEP, no CLI started)
 make claude-test          # equivalent: node --test test/*.test.mjs
 
-# 3. Run the demo (five stages; stage 4 needs real credentials, see section 3)
+# 3. Interactive chat (multi-turn; needs real credentials, see section 3)
+make claude-chat
+
+# 4. Run the demo (five stages; stage 4 needs real credentials, see section 3)
 make claude-demo
 
-# 4. Full verification (install + tests + demo; the demo may exit with code 2)
+# 5. Full verification (install + tests + demo; the demo may exit with code 2)
 make claude-verify
 ```
 
@@ -67,6 +70,31 @@ The demo script's exit codes carry meaning; do not dress them up:
 
 `make claude-demo` treats this boundary as an **expected outcome**: the script itself still returns `2`, but the Make target prints one line about the boundary and exits `0` — reporting a known environment boundary as `make: *** Error 2` would make people think the target is broken, and real code failures would drown in that false red.
 Real failures still fail: any exit code that is neither `0` nor `2` is passed through unchanged, with an explicit message that this is not missing credentials and the error above needs fixing.
+
+### Interactive chat (`make claude-chat`)
+
+`make claude-demo` runs one turn and exits, for checking the wiring evidence. For multi-turn
+conversation use `make claude-chat` (or `cd runtime/claude && node scripts/chat.mjs`):
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...      # or ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN
+make claude-chat
+```
+
+It mounts the Profile once, then reads stdin line by line; each line becomes one `runTurn()`
+call that passes the previous turn's `session_id` back as `resume`, so the second turn can see
+what the first one said. It does not re-fetch the Profile or remount MCP between turns.
+
+Commands:
+
+| Command | Effect |
+| --- | --- |
+| `/help` | Show the command list |
+| `/new` | Start a new session on the next turn (do not resume history) |
+| `/session` | Show the current session id |
+| `/exit`, `/quit` | Quit |
+
+Exit codes: `0` normal exit; `2` tried but no turn succeeded (usually missing credentials or quota); `1` startup error (cannot get the Profile, mounting failed). Without credentials the script still completes mounting and prints the environment boundary rather than pretending the conversation succeeded.
 
 ---
 
@@ -228,6 +256,7 @@ runtime/claude/
     system-prompt.js               54  stable section → system prompt; metric constants → additional section
   scripts/
     demo.mjs                          five-stage demo case
+    chat.mjs                          interactive multi-turn chat (reads stdin, resumes session)
   test/                          6 files, 54 cases
     profile-mount.test.mjs         19 cases: fetch, cache, offline, version, aggregation, allowlist, determinism, channel boundaries (name collision, Skill source, cli visibility)
     runtime-ledger.test.mjs        11 cases: four-layer defence, failure classification, ledger format, decoupling self-check, interruption

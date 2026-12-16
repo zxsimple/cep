@@ -87,14 +87,26 @@ make cli-test        # CLI channel              13 passed
 make mcp-test        # MCP channel              16 passed
 make client-verify   # TS client                31 passed (incl. tsc + drift check)
 make runtime-test    # DSH runtime              113 passed
-make claude-test     # Claude runtime            41 passed
-make agentscope-test # AgentScope runtime         71 passed
+make claude-test     # Claude runtime            54 passed
+make agentscope-test # AgentScope runtime         84 passed
 make sdk-verify      # SDK (TypeScript)        160 contract cases + 65 IO tests
 make sdk-py-verify   # SDK (Python)            160 contract cases + 102 pytest + differential
 make sdk-diff        # cross-language diff     42 + 240 + 5 + 468 inputs, byte-identical
 ```
 
 `make runtime-check` (assembly assertion) and `make runtime-smoke` (real-kernel handshake) require the DSH desktop application to be installed locally; CI skips them. `make sdk-diff` is the only hard evidence that the two SDK implementations are equivalent — passing the same 120 cases on both sides is not enough.
+
+## Interactive chat
+
+Each host has a multi-turn chat entry point (start `make api` first, and bring credentials for that host's model):
+
+| Command | Host | Before starting |
+| --- | --- | --- |
+| `make dsh-chat` | DSH (Cordis plugin / JSON-RPC) | run `make runtime-install` first; DSH model credentials (e.g. `DEEPSEEK_API_KEY`) |
+| `make claude-chat` | Claude Agent SDK | `ANTHROPIC_API_KEY` (or a compatible gateway) |
+| `make agentscope-chat` | AgentScope 2.0.13 | `AS_PYTHON` pointing at a venv with agentscope; one of `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
+
+Each entry point reads input line by line and carries the previous turn's history, so the next turn can see what was said before: `/help` lists commands, `/new` starts a fresh session, `/exit` quits. See the "Interactive chat" section in each host README under `runtime/`.
 
 ## Stack
 

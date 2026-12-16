@@ -95,6 +95,21 @@ back as `resume` (cleared on a scene switch); AgentScope gets a `keep_history` s
 the Agent and its `AgentState.context` (invalidated on a scene switch and on `close()`). DSH was
 already a first-class path and is locked by the six cases in `test/turn-profile-memory.test.mjs`.
 
+Each host has a chat entry point (all need `make api` running and credentials for the host/model):
+
+| Command | Host | Before starting |
+| --- | --- | --- |
+| `make dsh-chat` | DSH (Cordis plugin / JSON-RPC) | run `make runtime-install` first; DSH model credentials (e.g. `DEEPSEEK_API_KEY`) |
+| `make claude-chat` | Claude Agent SDK | `ANTHROPIC_API_KEY` (or a compatible gateway) |
+| `make agentscope-chat` | AgentScope 2.0.13 | `AS_PYTHON` pointing at a venv with agentscope; one of `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
+
+All three support multi-turn: the next turn sees what the previous one said. Commands: `/help`,
+`/new` (new session), `/exit`. Their output format is the same: the header is
+`CEP Runtime · 交互模式` followed by `宿主=...`, the mount line is
+`已挂载：profile=...，工具=N 个`, answers start with `助手> `, each turn ends with
+`（第 N 轮 · 用时 Xms）`, and failures print `本轮失败：...`. See each host README's
+"Interactive chat" section.
+
 **None of the three hosts can yet have the model ask the user a question mid-run**:
 `AskUserQuestion` is in the default deny list, DSH's `ask_user_question` tool is not installed by
 this profile, and AgentScope's permission mode is `DONT_ASK`. That is a separate switch from
