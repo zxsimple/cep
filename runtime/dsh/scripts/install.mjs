@@ -10,10 +10,12 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// 本文件位于 <runtime>/scripts/install.mjs，故运行时包根在上一级。
+// 本文件位于 runtime/dsh/scripts/install.mjs：运行时包根是 runtime/dsh，
+// 仓库根还要再上一级（目录折叠成两层后，这里少退一级就会把隔离 home 建到
+// runtime/.cep-runtime，而不是仓库根的 .cep-runtime）。
 const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url))
 const RUNTIME_ROOT = path.resolve(SCRIPTS_DIR, '..')
-const PROJECT_ROOT = path.resolve(RUNTIME_ROOT, '..')
+const PROJECT_ROOT = path.resolve(RUNTIME_ROOT, '..', '..')
 
 // 隔离 DSH_HOME 的默认位置：项目根下的 .cep-runtime，与用户真实 ~/.dsh 完全分开。
 const DEFAULT_HOME = path.join(PROJECT_ROOT, '.cep-runtime')
@@ -32,7 +34,9 @@ const DSH_NODE_BIN_DIR =
 const DSH_PNPM_MJS =
   process.env.DSH_PNPM_MJS !== undefined && process.env.DSH_PNPM_MJS !== ''
     ? process.env.DSH_PNPM_MJS
-    : path.resolve(DSH_NODE_BIN_DIR, '..', 'pnpm', 'bin', 'pnpm.mjs')
+    // 目录布局是 dependencies/{node/bin, pnpm/bin}：node 的 bin 目录要退两级才到
+    // dependencies，少了『..』会把路径拼成 dependencies/node/pnpm/bin/pnpm.mjs。
+    : path.resolve(DSH_NODE_BIN_DIR, '..', '..', 'pnpm', 'bin', 'pnpm.mjs')
 const DEFAULT_ELECTRON =
   process.env.DSH_ELECTRON !== undefined && process.env.DSH_ELECTRON !== ''
     ? process.env.DSH_ELECTRON
@@ -133,12 +137,16 @@ function buildProfilePackageJson(profileDir) {
   }
   // JSON 依赖描述固定用正斜杠，避免 Windows 下出现反斜杠转义问题。
   relative = relative.split(path.sep).join('/')
+  // 用 link: 而不是 file:。pnpm 会把 file: 依赖拷进 .pnpm 虚拟store，运行时包用
+  // 相对路径引用仓库里的 sdk/cep-sdk-ts，一旦被拷走，../../../sdk 就指向了一个不存在
+  // 的位置（实测报 ERR_MODULE_NOT_FOUND）。link: 保留指向 runtime/dsh 的符号链接，
+  // Node 默认按真实路径解析，相对 import 才找得到同仓 SDK。
   return {
     name: 'cep-runtime-profile',
     private: true,
     version: '0.0.0',
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', BUNDLE_NAME] } },
-    dependencies: { [BUNDLE_NAME]: 'file:' + relative },
+    dependencies: { [BUNDLE_NAME]: 'link:' + relative },
   }
 }
 
